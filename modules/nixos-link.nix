@@ -3,15 +3,15 @@
 # 本仓库只提供这一个模块，因为只有它做了 systemd 才知道的事：
 #   * 以指定用户常驻运行 `operit2 cli link listen`；
 #   * systemd 默认不设 HOME，而 operit2 依赖 HOME 决定数据目录；
-#   * 上游 `listen` 只在收到 SIGINT 时正常退出，systemd 默认发 SIGTERM；
-#   * 端口放行。
+#   * 保持监听进程退出信号策略一致（`SIGINT`）；
+#   * 按组网网卡放行端口。
 # 只装 CLI 或 GUI 不需要模块：`pkgs.operit2-cli` / `pkgs.operit2-desktop` 一行即可。
 #
 # 这是服务器模块：mDNS 发现固定关闭，防火墙只按网卡放行（没有"全部接口"开关）。
 #
-# 设备互联不在这里声明：配对需要两端人工确认六位验证码，加入 Space 需要另一台
-# 设备上的审批人批准，凭据存在该用户 HOME 下的数据目录里。这些都是运行时状态，
-# 见 README 的「配对与组网」。
+# 运行 `operit2 cli link listen` 时会启动本地管理控制通道，同一用户下执行
+# `operit2 cli link peers` / `qr` / `prompts` / `space` 等命令会自动附着到正在运行的
+# 实例，无需先停服务。配对六位码与 Space 审批均属于运行时状态，见 README 的「配对与组网」。
 {
   config,
   lib,
@@ -54,8 +54,8 @@ in
       example = "orion";
       description = ''
         运行节点的用户，**必填**，该用户必须已存在。节点数据写在该用户 HOME 下的
-        默认目录（`~/.local/share/operit2`、`~/.config/operit2`），所以用同一用户
-        执行 `operit2 cli ...` 时操作的就是服务那份实例。
+        默认目录（`~/.local/share/operit2`、`~/.config/operit2`），同用户下执行
+        `operit2 cli link ...` 会通过控制通道复用该服务实例。
 
         没有默认值是有意的：默认成 root 会让一次漏写变成"agent 以 root 运行"，
         而节点可以执行工具，权限就是该用户的权限。
@@ -130,7 +130,6 @@ in
         User = cfg.user;
         WorkingDirectory = userHome;
         ExecStart = lib.escapeShellArgs ([ "${cfg.package}/bin/operit2" ] ++ listenArgs);
-        # `listen` 只在 SIGINT（Ctrl-C）时正常收尾；systemd 默认发 SIGTERM。
         KillSignal = "SIGINT";
         Restart = "on-failure";
         RestartSec = 5;

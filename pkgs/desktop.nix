@@ -1,29 +1,48 @@
 {
   lib,
-  flutter341,
-  callPackage,
-  gitMinimal,
-  clang,
-  cmake,
-  ninja,
-  pkg-config,
+  stdenv,
+  autoPatchelfHook,
+  wrapGAppsHook3,
+  makeWrapper,
   copyDesktopItems,
   makeDesktopItem,
-  gtk3,
-  webkitgtk_4_1,
-  gst_all_1,
-  # gstreamer 的 .pc 在 Requires 里列了这些，pkg-config 会递归查找，
-  # 但 buildInputs 不传播，必须显式列出。
-  libunwind,
-  libayatana-appindicator,
-  orc,
-  elfutils,
-  glib-networking,
+  callPackage,
+  # 主程序与第三方 Flutter 插件运行库（按上游预编译产物 NEEDED 表精确声明）。
+  alsa-lib,
+  atk,
+  ayatana-ido,
+  cairo,
+  ffmpeg_6,
+  fontconfig,
+  freetype,
+  fribidi,
+  gdk-pixbuf,
   glib,
+  glib-networking,
   gsettings-desktop-schemas,
+  gst_all_1,
+  gtk3,
+  harfbuzz,
+  libayatana-appindicator,
+  libayatana-indicator,
+  libdbusmenu-gtk3,
+  libdrm,
+  libepoxy,
+  libgbm,
+  libGL,
+  libpulseaudio,
   libsecret,
+  libsoup_3,
+  libva,
+  libxcb,
+  lz4,
+  pango,
+  wayland,
+  webkitgtk_4_1,
+  libx11,
   xz,
-  # GUI 通过 hosts/linux 在运行时调用的外部命令。
+  zlib,
+  # 运行时由 `hosts/linux` 调用的外部命令。
   xrandr,
   libnotify,
   xdg-utils,
@@ -38,11 +57,10 @@
   tesseract,
   gnome-screenshot,
 }:
-# Flutter 桌面 GUI。上游的 Linux runner 会自己调 CMake，所以禁用 stdenv 的
-# CMake configure hook（dontUseCmakeConfigure），其余交给 buildFlutterApplication。
+# Flutter 桌面 GUI（直接打包上游预编译 Linux 归档，包含定制原生组合 Flutter 引擎、
+# Flutter Bridge、本地推理及全部内置插件）。
 let
   source = callPackage ./source.nix { };
-  flutterBridge = callPackage ./flutter-bridge.nix { };
 
   gstPlugins = with gst_all_1; [
     gstreamer
@@ -69,39 +87,31 @@ let
     gnome-screenshot
   ];
 in
-flutter341.buildFlutterApplication {
+stdenv.mkDerivation {
   pname = "operit2-desktop";
-  inherit (source) version src;
+  inherit (source) version;
 
-  patches = [ ./patches/0002-nix-flutter-linux.patch ];
-
-  sourceRoot = "${source.src.name}/apps/flutter/app";
-
-  # 直接读上游的 pubspec.lock（IFD）。nixpkgs 不允许这样做，但个人 flake 可以，
-  # 好处是升级时不必再维护一份 pubspec.lock.json。
-  autoPubspecLock = source.src + "/apps/flutter/app/pubspec.lock";
-
-  # 上游 pubspec 引用同一个 openharmony flutter_packages 提交上的三个包。
-  gitHashes = {
-    path_provider_ohos = "sha256-KQ1NB3eVVLRPZfl5eYMfMcg98su4kzYE8Iv4x6PkHu8=";
-    url_launcher_ohos = "sha256-KQ1NB3eVVLRPZfl5eYMfMcg98su4kzYE8Iv4x6PkHu8=";
-    video_player_ohos = "sha256-KQ1NB3eVVLRPZfl5eYMfMcg98su4kzYE8Iv4x6PkHu8=";
-  };
+  src = source.getAsset "app" stdenv.hostPlatform.system;
+  sourceRoot = ".";
 
   nativeBuildInputs = [
-    clang
-    cmake
+    autoPatchelfHook
+    wrapGAppsHook3
+    makeWrapper
     copyDesktopItems
-    gitMinimal
-    ninja
-    pkg-config
   ];
 
-  # Flutter 在 buildPhase 里自己调 CMake。
-  dontUseCmakeConfigure = true;
-
   buildInputs = [
-    flutterBridge
+    alsa-lib
+    atk
+    ayatana-ido
+    cairo
+    ffmpeg_6
+    fontconfig
+    freetype
+    fribidi
+    gdk-pixbuf
+    glib
     glib-networking
     gsettings-desktop-schemas
     gst_all_1.gstreamer
@@ -109,60 +119,98 @@ flutter341.buildFlutterApplication {
     gst_all_1.gst-plugins-good
     gst_all_1.gst-plugins-bad
     gst_all_1.gst-libav
-    libunwind
-    libayatana-appindicator
-    orc
-    elfutils
     gtk3
+    harfbuzz
+    libayatana-appindicator
+    libayatana-indicator
+    libdbusmenu-gtk3
+    libdrm
+    libepoxy
+    libgbm
+    libGL
+    libpulseaudio
     libsecret
+    libsoup_3
+    libva
+    libxcb
+    lz4
+    pango
+    stdenv.cc.cc.lib
+    wayland
     webkitgtk_4_1
+    libx11
     xz
+    zlib
   ];
 
-  env.OPERIT_FLUTTER_BRIDGE_LIB = "${flutterBridge}/lib/liboperit_flutter_bridge.so";
+  # 隔离主程序与 operit-linux-ui 两套独立的 lib/，在 postFixup 中分别修补；
+  # 禁止 wrapGAppsHook3 自动扫描 libexec（否则会改名 operit2-cli 破坏 .runtime 查找）。
+  dontAutoPatchelf = true;
+  dontWrapGApps = true;
+  autoPatchelfFlags = [ "--preserve-origin" ];
+  dontConfigure = true;
+  dontBuild = true;
 
-  postPatch = ''
-    # bridge 的 build.rs 生成的 Dart 代理代码，GUI 侧需要。
-    install -d lib/core/proxy/generated
-    install -m644 \
-      ${flutterBridge}/share/operit2/dart-proxy/CoreProxyClients.g.dart \
-      ${flutterBridge}/share/operit2/dart-proxy/CoreProxyModels.g.dart \
-      lib/core/proxy/generated/
+  installPhase = ''
+    runHook preInstall
+
+    local appDir="$out/libexec/operit2-desktop"
+    mkdir -p "$appDir" "$out/bin" "$out/share"
+    cp -a operit2 operit2-cli operit2-cli.runtime operit-core operit-core.runtime \
+      lib data operit-linux-ui "$appDir/"
+    cp -a share/icons "$out/share/icons"
+
+    runHook postInstall
   '';
 
-  postInstall = ''
-    mv "$out/bin/operit2" "$out/bin/operit2-desktop"
-    install -Dm644 \
-      "${source.src}/apps/flutter/app/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" \
-      "$out/share/icons/hicolor/192x192/apps/operit2.png"
-  '';
+  postFixup = ''
+    local appDir="$out/libexec/operit2-desktop"
 
-  # OPERIT_DESKTOP_LAUNCHER 让 my_application.cc 写 D-Bus 激活文件时指向
-  # 本 wrapper（而不是被改名成 .operit2-desktop-wrapped 的真二进制）。
-  extraWrapProgramArgs = ''
-    --prefix PATH : "${lib.makeBinPath runtimeTools}" \
-    --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${lib.makeSearchPath "lib/gstreamer-1.0" gstPlugins}" \
-    --set GST_PLUGIN_SCANNER "${gst_all_1.gstreamer}/libexec/gstreamer-1.0/gst-plugin-scanner" \
-    --set OPERIT_DESKTOP_LAUNCHER "$out/bin/operit2-desktop"
+    # 第一段：主程序、launcher 与插件共用 $appDir/lib 和 nixpkgs 运行库。
+    (
+      addAutoPatchelfSearchPath "$appDir/lib"
+      autoPatchelf -- \
+        "$appDir/operit2" \
+        "$appDir/operit2-cli" \
+        "$appDir/operit-core" \
+        "$appDir/lib"
+    )
+
+    # 第二段：operit-linux-ui 保持只使用自带私有 lib/ 与 Nix glibc，避免与主程序 GTK/GStreamer 混用。
+    (
+      autoPatchelfLibs=()
+      addAutoPatchelfSearchPath "$appDir/operit-linux-ui/lib"
+      autoPatchelf -- "$appDir/operit-linux-ui"
+    )
+
+    # 在 gappsWrapperArgsHook 填好 gappsWrapperArgs 后，为唯一入口生成单层 wrapper。
+    makeWrapper "$appDir/operit2" "$out/bin/operit2-desktop" \
+      "''${gappsWrapperArgs[@]}" \
+      --prefix PATH : "${lib.makeBinPath runtimeTools}" \
+      --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${lib.makeSearchPath "lib/gstreamer-1.0" gstPlugins}" \
+      --set GST_PLUGIN_SCANNER "${gst_all_1.gstreamer}/libexec/gstreamer-1.0/gst-plugin-scanner"
   '';
 
   desktopItems = [
     (makeDesktopItem {
       name = "operit2-desktop";
-      exec = "operit2-desktop";
+      exec = "operit2-desktop %U";
       icon = "operit2";
       desktopName = "Operit2";
-      genericName = "AI Agent Desktop Application";
-      categories = [ "Utility" ];
+      genericName = "Personal Agent";
+      comment = "Cross-device personal agent runtime";
+      categories = [
+        "Utility"
+        "Development"
+      ];
+      startupWMClass = "com.ai.assistance.operit2";
+      mimeTypes = [ "x-scheme-handler/operit2" ];
       terminal = false;
     })
   ];
 
-  passthru = { inherit flutterBridge; };
-
   meta = source.meta // {
     description = "Operit2 AI Agent 桌面客户端（Flutter GUI）";
     mainProgram = "operit2-desktop";
-    platforms = lib.platforms.linux;
   };
 }

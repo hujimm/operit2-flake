@@ -1,124 +1,192 @@
 #!/usr/bin/env python3
-"""升级 Operit2 的版本 pin，并校验补丁仍然能应用到新提交。
+"""更新 Operit2 预编译 Linux 归档的 version / filename / url / hash（pkgs/source.nix）。
 
-用法（任意目录）：
-  python3 pkgs/update.py                # 跟随 main 最新提交
-  python3 pkgs/update.py --rev <sha>    # 固定到指定提交
+支持两种模式：
+  1. 本地归档模式（作者提供尚未公开的测试/预览包时）：
+     python3 pkgs/update.py --cli path/to/operit2-cli-linux-x86_64-X.tar.gz \
+                            --app path/to/operit2-app-linux-x86_64-X.tar.gz
 
-做的事：
-  1. 用 gh 下载该提交的源码归档；
-  2. 解包后用 `nix hash path` 算 fetchFromGitHub 需要的 NAR 哈希；
-  3. 从 apps/cli/Cargo.toml 读项目版本；
-  4. 重写 pkgs/source.nix 里的 rev / version / hash；
-  5. 在临时目录用 `git apply --check` 验证 pkgs/patches/*.patch。
+  2. 远端 GitHub Release 模式（上游发布包含 Linux 归档的 Release 时）：
+     python3 pkgs/update.py --tag v2.0.0-preview.52
 
-不运行 nix build / nix eval；构建验证由用户执行。
-
-依赖：gh（已认证）、tar、nix。
+依赖：nix（本地模式）；gh + nix（远端模式）。
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
-import tarfile
-import tempfile
 from pathlib import Path
 
-OWNER_REPO = "AAswordman/Operit2"
+DEFAULT_REPO = "AAswordman/Operit2"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SOURCE_NIX = REPO_ROOT / "pkgs" / "source.nix"
-PATCH_DIR = REPO_ROOT / "pkgs" / "patches"
+
+VERSION_RE = re.compile(r"operit2-(?:cli|app)-linux-(?:x86_64|aarch64)-(.+)\.tar\.gz$")
 
 
-def run(command: list[str], **kwargs) -> str:
-    completed = subprocess.run(command, check=True, text=True, capture_output=True, **kwargs)
+def run(command: list[str]) -> str:
+    completed = subprocess.run(command, check=True, text=True, capture_output=True)
     return completed.stdout.strip()
 
 
-def resolve_rev(rev: str | None) -> str:
-    if rev:
-        return rev
-    return run(["gh", "api", f"repos/{OWNER_REPO}/commits/main", "--jq", ".sha"])
-
-
-def fetch_tree(rev: str, workdir: Path) -> Path:
-    """用 gh 下载归档并解包，避免裸 curl 撞 GitHub 的匿名限流。"""
-    archive = workdir / "source.tar.gz"
-    with archive.open("wb") as output:
-        subprocess.run(
-            ["gh", "api", f"repos/{OWNER_REPO}/tarball/{rev}"],
-            check=True,
-            stdout=output,
-        )
-
-    tree = workdir / "tree"
-    tree.mkdir()
-    with tarfile.open(archive) as tar:
-        # GitHub 的归档顶层是 `<owner>-<repo>-<sha>/`。
-        members = []
-        for member in tar.getmembers():
-            parts = member.name.split("/", 1)
-            if len(parts) != 2:
-                continue
-            member.name = parts[1]
-            members.append(member)
-        tar.extractall(tree, members=members, filter="data")
-    return tree
-
-
-def read_version(tree: Path) -> str:
-    cargo_toml = (tree / "apps" / "cli" / "Cargo.toml").read_text(encoding="utf-8")
-    match = re.search(r'^version = "([^"]+)"', cargo_toml, re.MULTILINE)
+def infer_version(filename: str) -> str:
+    match = VERSION_RE.match(filename)
     if match is None:
-        raise SystemExit("apps/cli/Cargo.toml 里找不到 version")
+        raise SystemExit(f"无法从文件名推断版本号（请传 --version）：{filename}")
     return match.group(1)
 
 
-def rewrite_source_nix(rev: str, version: str, hash_: str) -> None:
+def update_asset_block(
+    text: str,
+    kind: str,
+    system: str,
+    *,
+    filename: str,
+    url: str | None,
+    sri_hash: str,
+) -> str:
+    url_expr = f'"{url}"' if url is not None else "null"
+    pattern = re.compile(
+        rf'({re.escape(kind)}\s*=\s*\{{\s*{re.escape(system)}\s*=\s*\{{)'
+        r'.*?(\};)',
+        re.DOTALL,
+    )
+    replacement = (
+        rf'\1\n        filename = "{filename}";\n'
+        rf'        url = {url_expr};\n'
+        rf'        hash = "{sri_hash}";\n      \2'
+    )
+    updated, count = pattern.subn(replacement, text, count=1)
+    if count != 1:
+        raise SystemExit(f"pkgs/source.nix 里找不到 {kind}.{system} 条目")
+    return updated
+
+
+def update_version(text: str, version: str) -> str:
+    updated, count = re.subn(
+        r'version = "[^"]+";',
+        f'version = "{version}";',
+        text,
+        count=1,
+    )
+    if count != 1:
+        raise SystemExit("pkgs/source.nix 里找不到 version = ...;")
+    return updated
+
+
+def handle_local(args: argparse.Namespace) -> None:
+    if not args.cli and not args.app:
+        raise SystemExit("本地模式至少需要提供 --cli 或 --app 之一")
+
     text = SOURCE_NIX.read_text(encoding="utf-8")
-    text = re.sub(r'rev = "[0-9a-f]{40}";', f'rev = "{rev}";', text)
-    text = re.sub(r'version = "[^"]*";', f'version = "{version}";', text)
-    text = re.sub(r'hash = "sha256-[^"]*";', f'hash = "{hash_}";', text)
-    SOURCE_NIX.write_text(text, encoding="utf-8")
+    version = args.version
 
-
-def verify_patches(tree: Path) -> None:
-    # GUI 补丁的路径相对 Flutter 应用根目录（sourceRoot = <src>/apps/flutter/app），
-    # 其余补丁相对仓库根目录。
-    patch_bases = {"0002-nix-flutter-linux.patch": "apps/flutter/app"}
-    for patch in sorted(PATCH_DIR.glob("*.patch")):
-        base = tree / patch_bases.get(patch.name, "")
-        subprocess.run(
-            ["git", "apply", "--check", "-p1", str(patch)],
-            cwd=base,
-            check=True,
+    for kind, raw_path in (("cli", args.cli), ("app", args.app)):
+        if raw_path is None:
+            continue
+        path = Path(raw_path).resolve()
+        if not path.is_file():
+            raise SystemExit(f"文件不存在：{path}")
+        if version is None:
+            version = infer_version(path.name)
+        store_path = run(["nix", "store", "add-file", str(path)])
+        sri_hash = run(["nix", "hash", "file", "--sri", str(path)])
+        print(f"{kind}: {path.name}")
+        print(f"  store: {store_path}")
+        print(f"  hash:  {sri_hash}")
+        text = update_asset_block(
+            text,
+            kind,
+            "x86_64-linux",
+            filename=path.name,
+            url=None,
+            sri_hash=sri_hash,
         )
-        print(f"补丁可用: {patch.name}")
+
+    assert version is not None
+    text = update_version(text, version)
+    SOURCE_NIX.write_text(text, encoding="utf-8")
+    print(f"\n已更新 {SOURCE_NIX.relative_to(REPO_ROOT)}（version = {version}）")
+
+
+def handle_release(args: argparse.Namespace) -> None:
+    raw = run(
+        [
+            "gh",
+            "release",
+            "view",
+            args.tag,
+            "-R",
+            args.repo,
+            "--json",
+            "tagName,assets",
+        ]
+    )
+    data = json.loads(raw)
+    assets = data.get("assets", [])
+
+    def find_asset(prefix: str) -> dict:
+        for asset in assets:
+            name = asset.get("name", "")
+            if name.startswith(prefix) and name.endswith(".tar.gz"):
+                return asset
+        raise SystemExit(f"Release {args.tag} 缺少 {prefix}*.tar.gz 资产")
+
+    cli_asset = find_asset("operit2-cli-linux-x86_64-")
+    app_asset = find_asset("operit2-app-linux-x86_64-")
+
+    version = args.version or infer_version(cli_asset["name"])
+    text = SOURCE_NIX.read_text(encoding="utf-8")
+
+    for kind, asset in (("cli", cli_asset), ("app", app_asset)):
+        digest = asset.get("digest") or ""
+        if not digest.startswith("sha256:"):
+            raise SystemExit(f"Release 资产 {asset['name']} 缺少 sha256 digest")
+        hex_digest = digest.removeprefix("sha256:")
+        sri_hash = run(["nix", "hash", "convert", "--hash-algo", "sha256", "--to", "sri", hex_digest])
+        url = asset["url"]
+        print(f"{kind}: {asset['name']}")
+        print(f"  url:  {url}")
+        print(f"  hash: {sri_hash}")
+        text = update_asset_block(
+            text,
+            kind,
+            "x86_64-linux",
+            filename=asset["name"],
+            url=url,
+            sri_hash=sri_hash,
+        )
+
+    text = update_version(text, version)
+    SOURCE_NIX.write_text(text, encoding="utf-8")
+    print(f"\n已更新 {SOURCE_NIX.relative_to(REPO_ROOT)}（version = {version}）")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--rev", help="固定到指定提交（默认跟随 main）")
+    parser.add_argument("--cli", help="本地 operit2-cli-linux-x86_64-*.tar.gz 路径")
+    parser.add_argument("--app", help="本地 operit2-app-linux-x86_64-*.tar.gz 路径")
+    parser.add_argument("--tag", help="从 GitHub Release tag 拉取 Linux 归档")
+    parser.add_argument("--repo", default=DEFAULT_REPO, help=f"GitHub 仓库（默认 {DEFAULT_REPO}）")
+    parser.add_argument("--version", help="显式指定版本号（默认从文件名推断）")
     args = parser.parse_args()
 
-    rev = resolve_rev(args.rev)
-    print(f"上游提交: {rev}")
+    if args.tag and (args.cli or args.app):
+        raise SystemExit("--tag 与 --cli/--app 不能混用")
+    if not args.tag and not args.cli and not args.app:
+        parser.print_help()
+        return 2
 
-    with tempfile.TemporaryDirectory() as tmp:
-        tree = fetch_tree(rev, Path(tmp))
-        hash_ = run(["nix", "hash", "path", str(tree)])
-        version = read_version(tree)
-        print(f"版本: {version}")
-        print(f"hash: {hash_}")
+    if args.tag:
+        handle_release(args)
+    else:
+        handle_local(args)
 
-        verify_patches(tree)
-
-    rewrite_source_nix(rev, version, hash_)
-    print(f"已更新 {SOURCE_NIX.relative_to(REPO_ROOT)}")
-    print("\n接着自查：git diff，然后由用户执行 nix build .#operit2-cli")
+    print("接着自查：nix build .#operit2-cli && nix build .#operit2-desktop && nix flake check")
     return 0
 
 

@@ -1,5 +1,5 @@
 {
-  description = "Operit2 的 Nix 打包：Flutter GUI、Rust CLI，以及可选的 Link 常驻节点模块（x86_64-linux）";
+  description = "Operit2 的 Nix 打包：桌面 GUI、CLI/TUI，以及可选的 Link 常驻节点模块（x86_64-linux）";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -10,13 +10,12 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
+      source = pkgs.callPackage ./pkgs/source.nix { };
     in
     {
       packages.${system} = rec {
         operit2-cli = pkgs.callPackage ./pkgs/cli.nix { };
         operit2-desktop = pkgs.callPackage ./pkgs/desktop.nix { };
-        # GUI 目前无法用 nixpkgs 的 Flutter 构建（上游 Linux 端要求定制引擎），
-        # 默认产物因此是 CLI；原因见 README「已知限制」。
         default = operit2-cli;
       };
 
@@ -44,47 +43,49 @@
         ];
       };
 
-      # 仓库没有 CI 之外的信号来源：两个产物 + 一个模块求值检查。
-      # 模块检查只求值、不构建整机，用来防「ExecStart / HOME / 停止信号」被改坏。
-      checks.${system} = {
-        inherit (self.packages.${system}) operit2-cli;
-
-        module-eval =
-          let
-            node =
-              (nixpkgs.lib.nixosSystem {
-                system = system;
-                modules = [
-                  self.nixosModules.link
-                  {
-                    system.stateVersion = "26.05";
-                    users.users.operit2 = {
-                      isSystemUser = true;
-                      group = "operit2";
-                      home = "/home/operit2";
-                    };
-                    services.operit2-link = {
-                      enable = true;
-                      user = "operit2";
-                      bindAddress = "10.0.0.1";
-                      firewallInterfaces = [ "tun0" ];
-                    };
-                  }
-                ];
-              }).config.systemd.services.operit2-link;
-          in
-          pkgs.runCommand "operit2-link-module-check" { } ''
-            test '${node.serviceConfig.User}' = operit2
-            test '${node.serviceConfig.KillSignal}' = SIGINT
-            test '${node.environment.HOME}' = /home/operit2
-            grep -q -- '--no-discovery' <<'EOF'
-            ${node.serviceConfig.ExecStart}
-            EOF
-            grep -q -- '--bind 10.0.0.1:37195' <<'EOF'
-            ${node.serviceConfig.ExecStart}
-            EOF
-            touch $out
-          '';
-      };
+      # 模块求值检查始终运行；当 pkgs/source.nix 中的归档均配有公开 url 时，
+      # 自动一并纳入 operit2-cli 与 operit2-desktop 构建检查。
+      checks.${system} =
+        nixpkgs.lib.optionalAttrs source.hasRemoteUrl {
+          inherit (self.packages.${system}) operit2-cli operit2-desktop;
+        }
+        // {
+          module-eval =
+            let
+              node =
+                (nixpkgs.lib.nixosSystem {
+                  inherit system;
+                  modules = [
+                    self.nixosModules.link
+                    {
+                      system.stateVersion = "26.05";
+                      users.users.operit2 = {
+                        isSystemUser = true;
+                        group = "operit2";
+                        home = "/home/operit2";
+                      };
+                      services.operit2-link = {
+                        enable = true;
+                        user = "operit2";
+                        bindAddress = "10.0.0.1";
+                        firewallInterfaces = [ "tun0" ];
+                      };
+                    }
+                  ];
+                }).config.systemd.services.operit2-link;
+            in
+            pkgs.runCommand "operit2-link-module-check" { } ''
+              test '${node.serviceConfig.User}' = operit2
+              test '${node.serviceConfig.KillSignal}' = SIGINT
+              test '${node.environment.HOME}' = /home/operit2
+              grep -q -- '--no-discovery' <<'EOF'
+              ${node.serviceConfig.ExecStart}
+              EOF
+              grep -q -- '--bind 10.0.0.1:37195' <<'EOF'
+              ${node.serviceConfig.ExecStart}
+              EOF
+              touch $out
+            '';
+        };
     };
 }
