@@ -98,3 +98,5 @@ operit2 cli link space approve <device-name>
 ## 维护与发布
 
 版本清单数据位于 [pkgs/sources.json](./pkgs/sources.json)，通过 `nix run .#update`（底层调用 [pkgs/update.py](./pkgs/update.py)）发布至 GitHub Releases 或同步上游正式版 Release，并自动执行构建与 `nix flake check`；完整维护规范见 [AGENTS.md](./AGENTS.md)。
+
+当前闭包体积：桌面版约 1.7 GiB、CLI 约 825 MiB（OCR 只带 `eng`/`chi_sim`/`jpn`/`kor`，语音不含 `mbrola`），细节见 [AGENTS.md](./AGENTS.md)。

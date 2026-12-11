@@ -14,7 +14,7 @@
   - 静态检查：`nix develop -c sh -c 'statix check . && deadnix .'`。
   - 访问 GitHub 一律用 `gh` / `git`，禁止裸 `curl` 请求 GitHub API/raw。
   - 系统切换（`nixos-rebuild`）由用户自行执行。
-- **闭包与 Wrapper 审计**：每次大版本升级后，必须用 `nix-store -q --references ./result | sort` 检查无死 `buildInputs`（未在闭包中出现且非 `dlopen`/hook 所需），并检查 `./result/bin/operit2-desktop` wrapper 无重复或失效环境变量。
+- **闭包与 Wrapper 审计**：每次升级后 `nix flake check -L` 必须全绿（wrapper、闭包与冒烟测试已由 `checks.nix` 自动断言）；一旦超出预算或新增运行时依赖，先用 `nix path-info -rSh`、`nix why-depends`、`nix-store -q --references` 审计，确认合理后再调 `checks.nix` 顶部的预算常量。
 - **工作区洁净**：本地 `.tar.gz` 上传 Release 并验证通过后立即删除（本机 `/nix/store` 与 GitHub Releases 均有备份）；提交前清理 `./result*`。
 - **编码与注释**：注释用中文，解释「为什么」，不写「做了什么」；不引入 `finalAttrs`、空 `maintainers` 或多余 option。
 
@@ -41,7 +41,7 @@ modules/nixos-link.nix    # services.operit2-link（唯一的模块）
 
 - 清单数据全部存放在纯 JSON `pkgs/sources.json`，`pkgs/update.py` 直接读写 JSON，不正则修改 `.nix` 文件。
 - `url != null` 走 `fetchurl`（公开分支唯一合法状态）；本地预检时 `url == null` 走 `requireFile`（显式覆写 `meta.license = lib.licenses.agpl3Only` 避免被 nixpkgs 误判为 unfree）。
-- `flake.nix` 的 `checks` 仅在 `source.hasRemoteUrl` 为 `true` 时纳入包构建检查，确保公开 `main` 在 CI 上完整构建两个包，而本地未发布预检分支仍可通过 `module-eval`。
+- `checks.nix` 中的包构建、冒烟测试与闭包预算检查仅在 `source.hasRemoteUrl` 为 `true` 时纳入，`module-eval` 始终运行，确保公开 `main` 在 CI 上完整验收，而本地未发布预检阶段仍可校验模块。
 
 ### 2. `operit2-cli`（`pkgs/cli.nix`）
 
@@ -60,7 +60,7 @@ modules/nixos-link.nix    # services.operit2-link（唯一的模块）
 
 ### 4. 闭包预算（`checks.nix`）
 
-- `cli-closure-budget` 与 `desktop-closure-budget` 通过 `pkgs.closureInfo` 监控总 NAR 闭包大小（按实测值 × 1.15 向上取整至 MiB 设限）。升级若触发超预算报错，先用 `nix path-info -rSh` / `nix why-depends` 审计新增依赖是否合理，确认无误后再调整预算常量。
+- `cli-closure-budget` 与 `desktop-closure-budget` 通过 `pkgs.closureInfo` 监控总 NAR 闭包大小（按实测值 × 1.15 向上取整至 MiB 设限），预算常量定义在 `checks.nix` 顶部。
 
 ## 发布与升级流程
 
@@ -69,13 +69,14 @@ modules/nixos-link.nix    # services.operit2-link（唯一的模块）
 ### 1. 正式版前（作者提供本地归档 → 本仓库 Release 公开分发）
 
 ```sh
-# 第一步（可选）：本地先试构建验通（写入 url: null 后仅校验 module-eval，构建需手动 nix build）
-python3 pkgs/update.py --cli <cli.tar.gz> --app <app.tar.gz>
-nix build .#operit2-cli .#operit2-desktop --no-link -L
+# 可选：本地预检（url: null，归档自动 nix store add-file，构建 + checks 一并跑）
+nix run .#update -- --cli <cli.tar.gz> --app <app.tar.gz>
 
-# 第二步：上传至 hujimm/operit2-flake GitHub Release、写入公开 URL 并自动构建验收
+# 发布：上传至 hujimm/operit2-flake GitHub Release、写入公开 URL、构建并验收
 nix run .#update -- --cli <cli.tar.gz> --app <app.tar.gz> --publish
 ```
+
+注意：本地预检后 `pkgs/sources.json` 中是 `url: null`，**不得提交**，必须跑完 `--publish` 才能提交。
 
 ### 2. 正式版后（上游 GitHub Release 已附带 Linux 归档）
 
@@ -87,7 +88,8 @@ nix run .#update -- --tag v2.0.0
 
 ```sh
 nix fmt -- --check $(git ls-files '*.nix')
+nix develop -c sh -c 'statix check . && deadnix .'
 nix flake check -L
 ```
 
-`checks.nix` 已覆盖：`operit2-cli`、`operit2-desktop`、`cli-smoke`（CLI 子命令帮助）、`desktop-smoke`（`operit2-cli --help`、无 `.operit2-cli-wrapped`、`GST_PLUGIN_SYSTEM_PATH_1_0` 无重复路径且无 `-bin/lib/gstreamer-1.0`、tesseract 4 种语言就绪）、`cli-closure-budget`、`desktop-closure-budget` 与 `module-eval`。静态检查可另行运行 `nix develop -c sh -c 'statix check . && deadnix .'`。
+`checks.nix` 已覆盖：`operit2-cli`、`operit2-desktop`、`cli-smoke`（CLI 子命令帮助）、`desktop-smoke`（`operit2-cli --help`、无 `.operit2-cli-wrapped`、`GST_PLUGIN_SYSTEM_PATH_1_0` 无重复路径且无 `-bin/lib/gstreamer-1.0`、tesseract 4 种语言就绪）、`cli-closure-budget`、`desktop-closure-budget` 与 `module-eval`。
