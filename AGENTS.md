@@ -1,28 +1,32 @@
 # AGENTS.md — operit2-flake
 
-[Operit2](https://github.com/AAswordman/Operit2) 的 Nix 打包仓库。直接消费上游 CI 产出的
-预编译 Linux 归档（`operit2-cli-linux-x86_64-*.tar.gz` 与 `operit2-app-linux-x86_64-*.tar.gz`），
+[Operit2](https://github.com/AAswordman/Operit2) 的公开 Nix Flake 分发仓库（`github:hujimm/operit2-flake`）。
+仅消费上游预编译 Linux 归档（`operit2-cli-linux-x86_64-*.tar.gz` 与 `operit2-app-linux-x86_64-*.tar.gz`），
 通过 `autoPatchelfHook`、`wrapGAppsHook3` 与 `makeWrapper` 适配到 NixOS。
 用户向说明见 [README.md](./README.md)。
 
-## 硬性规则
+## 硬性规矩
 
-- 构建与检查在本仓库本地执行：`nix build .#operit2-cli`、`nix build .#operit2-desktop`、
-  `nix flake check`、`nix fmt`。系统切换（`nixos-rebuild`）由用户自行执行。
-- 访问 GitHub 用 `gh`/`git`，禁止裸 `curl` 请求 GitHub API/raw。
-- **严禁把 `.tar.gz` 归档提交进 Git**：`.gitignore` 已忽略 `operit2-*.tar.gz`。
-- 注释用中文，解释「为什么」，不写「做了什么」。
-- 不引入 nixpkgs 风格的形式主义：没有自引用就不套 `finalAttrs`；不写空的
-  `maintainers`；不为了「像上游」加假 option。
+- **永久路线红线**：只跟踪上游预编译 Linux 归档（正式版前由维护者手动获取作者归档并托管在本仓库 GitHub Releases 分发；正式版发布后切换至上游官方 Release）；**严禁回退到从源码编译**。
+- **公开分发铁律**：公开 `main` 分支的 `pkgs/sources.json` 中所有条目必须配有公开 `url`（禁止将 `url: null` 的 `requireFile` 状态推到 `main`，仅本地预检阶段可临时使用）；**严禁将 `.tar.gz` 提交进 Git**（单文件 > 100 MB 且 `.gitignore` 已忽略 `operit2-*.tar.gz`）。
+- **工具链约定**：
+  - 格式化必须显式传文件：`nix fmt -- $(git ls-files '*.nix')` 与 `nix fmt -- --check $(git ls-files '*.nix')`（禁止裸跑 `nix fmt`，新版 `nixfmt` 无参数会阻塞等待 stdin）。
+  - 静态检查：`nix develop -c sh -c 'statix check . && deadnix .'`。
+  - 访问 GitHub 一律用 `gh` / `git`，禁止裸 `curl` 请求 GitHub API/raw。
+  - 系统切换（`nixos-rebuild`）由用户自行执行。
+- **闭包与 Wrapper 审计**：每次大版本升级后，必须用 `nix-store -q --references ./result | sort` 检查无死 `buildInputs`（未在闭包中出现且非 `dlopen`/hook 所需），并检查 `./result/bin/operit2-desktop` wrapper 无重复或失效环境变量。
+- **工作区洁净**：本地 `.tar.gz` 上传 Release 并验证通过后立即删除（本机 `/nix/store` 与 GitHub Releases 均有备份）；提交前清理 `./result*`。
+- **编码与注释**：注释用中文，解释「为什么」，不写「做了什么」；不引入 `finalAttrs`、空 `maintainers` 或多余 option。
 
 ## 仓库结构
 
 ```
 flake.nix                 # packages / overlays / nixosModules / formatter / checks
-pkgs/source.nix           # 唯一版本 pin：version / filename / url / hash 与共享 meta
+pkgs/sources.json         # 唯一版本清单数据：version / filename / url / hash
+pkgs/source.nix           # 归档获取逻辑（fetchurl / 本地 pre-flight requireFile）与 meta
 pkgs/cli.nix              # CLI / TUI / Link 节点（打包预编译 cli 归档）
 pkgs/desktop.nix          # Flutter 桌面 GUI（打包预编译 app 归档，两段隔离 patchelf）
-pkgs/update.py            # 升级：注册本地归档或从 Release tag 同步 URL 与哈希
+pkgs/update.py            # 升级脚本：--publish 公开发布 / 本地试构建 / 上游 --tag
 modules/nixos-link.nix    # services.operit2-link（唯一的模块）
 ```
 
@@ -32,64 +36,55 @@ modules/nixos-link.nix    # services.operit2-link（唯一的模块）
 
 ## 打包设计与关键约束
 
-### 1. 归档来源双模式（`pkgs/source.nix`）
+### 1. 数据逻辑分离与归档获取（`pkgs/sources.json` + `pkgs/source.nix`）
 
-- 当 `url != null` 时使用 `fetchurl` 自动下载；
-- 当 `url == null`（例如尚未挂到公开 GitHub Release 的测试归档）时使用 `requireFile`
-  （覆写 `meta.license = lib.licenses.agpl3Only` 避免被 nixpkgs 误判为 unfree），要求预先运行
-  `nix store add-file /path/to/<filename>` 将归档写入本机 Nix store。
-- `flake.nix` 的 `checks` 仅在 `source.hasRemoteUrl` 为 `true` 时把 `operit2-cli` 与
-  `operit2-desktop` 纳入 `nix flake check`，确保 `url == null` 时无本地归档的 CI 也能正常通过
-  `module-eval` 与格式检查。
+- 清单数据全部存放在纯 JSON `pkgs/sources.json`，`pkgs/update.py` 直接读写 JSON，不正则修改 `.nix` 文件。
+- `url != null` 走 `fetchurl`（公开分支唯一合法状态）；本地预检时 `url == null` 走 `requireFile`（显式覆写 `meta.license = lib.licenses.agpl3Only` 避免被 nixpkgs 误判为 unfree）。
+- `flake.nix` 的 `checks` 仅在 `source.hasRemoteUrl` 为 `true` 时纳入包构建检查，确保公开 `main` 在 CI 上完整构建两个包，而本地未发布预检分支仍可通过 `module-eval`。
 
 ### 2. `operit2-cli`（`pkgs/cli.nix`）
 
-- 归档内 `operit2` 为 static-pie 可执行文件，随包附带 `operit-linux-ui/bin/operit-linux-ui-provider`
-  及其私有动态库 `operit-linux-ui/lib/`。
-- `operit2` 与 `operit-linux-ui/` 必须安装在同级目录（`$out/libexec/operit2/`），因为运行时
-  `hosts/linux/src/ui_provider.rs` 通过 `current_exe().parent()/operit-linux-ui` 定位它。
-- 对外仅暴露 `$out/bin/operit2`（wrapper 注入 `runtimeTools` PATH）与 `operit` 软链。
+- `operit2` 为 static-pie，随包附带的 `operit-linux-ui/bin/operit-linux-ui-provider` 全部私有依赖（含 `libstdc++`、`libgcc_s`）都在 `operit-linux-ui/lib/` 内，因此无需额外 `buildInputs`。
+- `operit2` 与 `operit-linux-ui/` 必须同级安装在 `$out/libexec/operit2/`，满足 `hosts/linux/src/ui_provider.rs` 通过 `current_exe().parent()/operit-linux-ui` 查找的约定。
 
 ### 3. `operit2-desktop`（`pkgs/desktop.nix`）
 
-- **两段隔离 `autoPatchelf`（`dontAutoPatchelf = true`）**：
-  主程序与插件（`operit2`、`operit2-cli`、`operit-core`、`lib/`）使用 nixpkgs 的 GTK3 / WebKitGTK 4.1 /
-  FFmpeg 6 / GStreamer 等运行库；而 `operit-linux-ui/` 自带 Debian 编译的私有 GTK / GStreamer / PipeWire 库。
-  若混用同一搜索路径，主程序的 `libwebkit2gtk-4.1` 会误链接到私有 `libgtk-3.so.0` 导致符号冲突。
-  因此 `postFixup` 用两个独立子 shell 分别执行 `autoPatchelf`。
-- **禁止 `wrapGAppsHook3` 扫描 `libexec/`（`dontWrapGApps = true`）**：
-  `operit2-cli` 与 `operit-core` 原生启动器通过 `/proc/self/exe` 替换为 `.runtime` 后缀查找应用根目录；
-  若被 `wrapGAppsHook3` 改名为 `.operit2-cli-wrapped`，会导致找不到 `.operit2-cli-wrapped.runtime` 而启动失败。
-  设为 `dontWrapGApps = true` 后，`gappsWrapperArgsHook` 仍会在 `preFixup` 填充 `gappsWrapperArgs`，
-  最后在 `postFixup` 统一用 `makeWrapper` 为唯一的 `$out/bin/operit2-desktop` 注入运行环境。
+- **两段隔离 `autoPatchelf`（`dontAutoPatchelf = true`）**：主体文件使用 nixpkgs GTK3 / WebKitGTK 4.1 / FFmpeg 6 / GStreamer；`operit-linux-ui/` 自带 Debian 编译的私有 GTK / GStreamer / PipeWire 库。混用同一搜索路径会导致主程序 `libwebkit2gtk-4.1` 误链接私有 `libgtk-3.so.0` 产生符号冲突，必须在 `postFixup` 用两个独立子 shell 分别执行 `autoPatchelf`。
+- **禁止 `wrapGAppsHook3` 扫描 `libexec/`（`dontWrapGApps = true`）**：`operit2-cli` 与 `operit-core` 原生启动器将 `/proc/self/exe` 替换为 `.runtime` 后缀定位根目录；被改名为 `.operit2-cli-wrapped` 会启动失败。通过 `dontWrapGApps = true` 保留文件名，`gappsWrapperArgsHook` 仍在 `preFixup` 填充 `gappsWrapperArgs`，最后在 `postFixup` 单层 `makeWrapper` `$out/bin/operit2-desktop`。
+- **GStreamer 多输出注意**：`wrapGAppsHook3` 会自动为 `buildInputs` 中的 `gst_all_1.*` 注入正确的 `GST_PLUGIN_SYSTEM_PATH_1_0`，禁止再手动 `--prefix GST_PLUGIN_SYSTEM_PATH_1_0`（不仅重复，且 `gst_all_1.gstreamer` 默认输出 `-bin` 中并无 `lib/gstreamer-1.0`）。
 
-## 升级流程
+## 发布与升级流程
 
-### 本地归档升级（作者提供压缩包）
+### 1. 正式版前（作者提供本地归档 → 本仓库 Release 公开分发）
 
 ```sh
-python3 pkgs/update.py \
-  --cli operit2-cli-linux-x86_64-2.0.0-preview.50.tar.gz \
-  --app operit2-app-linux-x86_64-2.0.0-preview.50.tar.gz
+# 第一步（可选）：本地先试构建验通
+python3 pkgs/update.py --cli <cli.tar.gz> --app <app.tar.gz>
+nix build .#operit2-cli -L && nix build .#operit2-desktop -L
+
+# 第二步：上传至 hujimm/operit2-flake GitHub Release 并写入公开 URL
+python3 pkgs/update.py --cli <cli.tar.gz> --app <app.tar.gz> --publish
 ```
 
-脚本会自动 `nix store add-file`、计算 SRI 哈希并重写 `pkgs/source.nix`。
-
-### 远端 Release 升级（上游 Release 已附带 Linux 归档时）
+### 2. 正式版后（上游 GitHub Release 已附带 Linux 归档）
 
 ```sh
-python3 pkgs/update.py --tag v2.0.0-preview.52
+python3 pkgs/update.py --tag v2.0.0
 ```
 
-## 验证
+## 全量验收命令
 
 ```sh
 nix fmt -- --check $(git ls-files '*.nix')
+nix develop -c sh -c 'statix check . && deadnix .'
 nix build .#operit2-cli -L
 ./result/bin/operit2 --help
 ./result/bin/operit2 gateway help
 ./result/bin/operit2 cli link --help
+nix-store -q --references ./result | sort
 nix build .#operit2-desktop -L
 ./result/libexec/operit2-desktop/operit2-cli --help
+nix-store -q --references ./result | sort
+grep -E 'GST_PLUGIN' ./result/bin/operit2-desktop
 nix flake check -L
 ```

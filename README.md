@@ -1,30 +1,24 @@
 # operit2-flake
 
-[Operit2](https://github.com/AAswordman/Operit2) 的 Nix 打包，直接基于上游预编译 Linux 归档构建两个产物：
+[Operit2](https://github.com/AAswordman/Operit2) 的 Nix Flake（`github:hujimm/operit2-flake`），直接基于上游预编译 Linux 归档构建两个产物：
 
 | 产物 | 说明 |
 | --- | --- |
 | `operit2-desktop` | Flutter 桌面 GUI（含定制引擎、Rust bridge、本地推理及全部内置插件） |
 | `operit2-cli` | CLI / TUI、`gateway` 网关及可常驻的无界面 Link 节点 |
 
-当前支持 `x86_64-linux`。许可与上游一致，见 [LICENSE](./LICENSE)（AGPL-3.0）。
+当前支持 `x86_64-linux`。许可与上游一致，见 [LICENSE](./LICENSE)（AGPL-3.0）。正式版发布前，预编译 Linux 归档通过本仓库的 GitHub Releases 镜像分发；上游正式版上线官方 Release 后将直接跟踪上游直链。
 
 ## 快速开始
 
-### 1. 若当前版本未配置公开下载 URL（使用本地归档）
-
-先向 Nix store 注册你手头对应的归档文件（仅需执行一次）：
+### 1. 直接运行或构建
 
 ```sh
-nix store add-file /path/to/operit2-cli-linux-x86_64-2.0.0-preview.50.tar.gz
-nix store add-file /path/to/operit2-app-linux-x86_64-2.0.0-preview.50.tar.gz
-```
+# 直接运行 CLI（default 产物）
+nix run github:hujimm/operit2-flake -- --help
 
-随后即可秒级构建并运行：
-
-```sh
-nix build .#operit2-cli
-nix build .#operit2-desktop
+# 直接运行桌面 GUI
+nix run github:hujimm/operit2-flake#operit2-desktop
 ```
 
 ### 2. 在 NixOS / Home Manager 中引用
@@ -90,18 +84,6 @@ operit2 cli link space approve <device-name>
 
 可达性交给外部网络（EasyTier、WireGuard、Tailscale 或同机房），因此 `bindAddress` 通常填虚拟网卡地址。
 
-## 升级版本
-
-```sh
-# 本地归档升级（自动 add-file、算哈希、更新 pkgs/source.nix）
-python3 pkgs/update.py \
-  --cli /path/to/operit2-cli-linux-x86_64-X.tar.gz \
-  --app /path/to/operit2-app-linux-x86_64-X.tar.gz
-
-# 或当上游 GitHub Release 已附带 Linux 归档时
-python3 pkgs/update.py --tag v2.0.0-preview.52
-```
-
 ## 输出
 
 - `packages.x86_64-linux.operit2-cli`（`default`）
@@ -110,6 +92,8 @@ python3 pkgs/update.py --tag v2.0.0-preview.52
 - `nixosModules.link` / `nixosModules.default`：`services.operit2-link`
 - `formatter.x86_64-linux`：`nixfmt`
 - `devShells.x86_64-linux.default`：`nixd` / `nixfmt` / `statix` / `deadnix`
-- `checks.x86_64-linux`：`module-eval`（当归档配有公开 `url` 时自动包含 `operit2-cli` 与 `operit2-desktop`）
+- `checks.x86_64-linux`：`operit2-cli`、`operit2-desktop`、`module-eval`
 
-维护说明见 [AGENTS.md](./AGENTS.md)。
+## 维护与发布
+
+版本清单数据位于 [pkgs/sources.json](./pkgs/sources.json)，通过 [pkgs/update.py](./pkgs/update.py) 发布至 GitHub Releases 或同步上游正式版 Release；完整维护规范与验收命令见 [AGENTS.md](./AGENTS.md)。

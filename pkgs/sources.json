@@ -1,0 +1,19 @@
+{
+  "version": "2.0.0-preview.50",
+  "assets": {
+    "cli": {
+      "x86_64-linux": {
+        "filename": "operit2-cli-linux-x86_64-2.0.0-preview.50.tar.gz",
+        "url": "https://github.com/hujimm/operit2-flake/releases/download/v2.0.0-preview.50/operit2-cli-linux-x86_64-2.0.0-preview.50.tar.gz",
+        "hash": "sha256-2xAiyy3IkLYfNF1c/qiuGBbZp+PD8KXJ4KPtbkdDMcY="
+      }
+    },
+    "app": {
+      "x86_64-linux": {
+        "filename": "operit2-app-linux-x86_64-2.0.0-preview.50.tar.gz",
+        "url": "https://github.com/hujimm/operit2-flake/releases/download/v2.0.0-preview.50/operit2-app-linux-x86_64-2.0.0-preview.50.tar.gz",
+        "hash": "sha256-YBgQdAQ/UzLU56A+NhO/2vi6Mu9sWd0FOzDElXU7z9I="
+      }
+    }
+  }
+}

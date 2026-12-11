@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""更新 Operit2 预编译 Linux 归档的 version / filename / url / hash（pkgs/source.nix）。
+"""更新 Operit2 预编译 Linux 归档清单（pkgs/sources.json）。
 
-支持两种模式：
-  1. 本地归档模式（作者提供尚未公开的测试/预览包时）：
-     python3 pkgs/update.py --cli path/to/operit2-cli-linux-x86_64-X.tar.gz \
-                            --app path/to/operit2-app-linux-x86_64-X.tar.gz
+支持三种模式：
+  1. 公开发布模式（正式版前由维护者托管在本仓库 GitHub Releases 分发）：
+     python3 pkgs/update.py --cli <cli.tar.gz> --app <app.tar.gz> --publish
 
-  2. 远端 GitHub Release 模式（上游发布包含 Linux 归档的 Release 时）：
-     python3 pkgs/update.py --tag v2.0.0-preview.52
+  2. 本地试构建模式（仅在本机 pre-flight 验证，不发布、不推送）：
+     python3 pkgs/update.py --cli <cli.tar.gz> --app <app.tar.gz>
 
-依赖：nix（本地模式）；gh + nix（远端模式）。
+  3. 上游官方 Release 模式（上游发布包含 Linux 归档的官方 Release 时）：
+     python3 pkgs/update.py --tag v2.0.0
+
+依赖：nix（本地模式）；gh + nix（公开发布 / 上游 Release 模式）。
 """
 
 from __future__ import annotations
@@ -21,9 +23,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-DEFAULT_REPO = "AAswordman/Operit2"
+UPSTREAM_REPO = "AAswordman/Operit2"
+RELEASE_REPO = "hujimm/operit2-flake"
+SYSTEM = "x86_64-linux"
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SOURCE_NIX = REPO_ROOT / "pkgs" / "source.nix"
+SOURCES_JSON = REPO_ROOT / "pkgs" / "sources.json"
 
 VERSION_RE = re.compile(r"operit2-(?:cli|app)-linux-(?:x86_64|aarch64)-(.+)\.tar\.gz$")
 
@@ -40,50 +44,17 @@ def infer_version(filename: str) -> str:
     return match.group(1)
 
 
-def update_asset_block(
-    text: str,
-    kind: str,
-    system: str,
-    *,
-    filename: str,
-    url: str | None,
-    sri_hash: str,
-) -> str:
-    url_expr = f'"{url}"' if url is not None else "null"
-    pattern = re.compile(
-        rf'({re.escape(kind)}\s*=\s*\{{\s*{re.escape(system)}\s*=\s*\{{)'
-        r'.*?(\};)',
-        re.DOTALL,
-    )
-    replacement = (
-        rf'\1\n        filename = "{filename}";\n'
-        rf'        url = {url_expr};\n'
-        rf'        hash = "{sri_hash}";\n      \2'
-    )
-    updated, count = pattern.subn(replacement, text, count=1)
-    if count != 1:
-        raise SystemExit(f"pkgs/source.nix 里找不到 {kind}.{system} 条目")
-    return updated
+def load_sources() -> dict:
+    return json.loads(SOURCES_JSON.read_text(encoding="utf-8"))
 
 
-def update_version(text: str, version: str) -> str:
-    updated, count = re.subn(
-        r'version = "[^"]+";',
-        f'version = "{version}";',
-        text,
-        count=1,
-    )
-    if count != 1:
-        raise SystemExit("pkgs/source.nix 里找不到 version = ...;")
-    return updated
+def save_sources(data: dict) -> None:
+    SOURCES_JSON.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def handle_local(args: argparse.Namespace) -> None:
-    if not args.cli and not args.app:
-        raise SystemExit("本地模式至少需要提供 --cli 或 --app 之一")
-
-    text = SOURCE_NIX.read_text(encoding="utf-8")
-    version = args.version
+def resolve_local_archives(args: argparse.Namespace) -> tuple[dict[str, Path], str]:
+    archives: dict[str, Path] = {}
+    inferred_versions: dict[str, str] = {}
 
     for kind, raw_path in (("cli", args.cli), ("app", args.app)):
         if raw_path is None:
@@ -91,26 +62,127 @@ def handle_local(args: argparse.Namespace) -> None:
         path = Path(raw_path).resolve()
         if not path.is_file():
             raise SystemExit(f"文件不存在：{path}")
-        if version is None:
-            version = infer_version(path.name)
+        archives[kind] = path
+        if args.version is None:
+            inferred_versions[kind] = infer_version(path.name)
+
+    if not archives:
+        raise SystemExit("本地/发布模式至少需要提供 --cli 或 --app 之一")
+
+    if args.version is not None:
+        version = args.version
+    else:
+        unique = set(inferred_versions.values())
+        if len(unique) != 1:
+            detail = ", ".join(f"{k}={v}" for k, v in inferred_versions.items())
+            raise SystemExit(f"--cli 与 --app 版本不一致（{detail}），请检查归档或显式传 --version")
+        version = next(iter(unique))
+
+    return archives, version
+
+
+def convert_github_sha256_to_sri(digest: str) -> str:
+    if not digest.startswith("sha256:"):
+        raise SystemExit(f"Release 资产缺少 sha256 digest：{digest!r}")
+    hex_digest = digest.removeprefix("sha256:")
+    return run(["nix", "hash", "convert", "--hash-algo", "sha256", "--to", "sri", hex_digest])
+
+
+def ensure_release_and_upload(
+    *,
+    repo: str,
+    tag: str,
+    version: str,
+    files: list[Path],
+) -> list[dict]:
+    exists = subprocess.run(
+        ["gh", "release", "view", tag, "-R", repo],
+        text=True,
+        capture_output=True,
+    )
+    file_args = [str(p) for p in files]
+    if exists.returncode == 0:
+        run(["gh", "release", "upload", tag, *file_args, "-R", repo, "--clobber"])
+    else:
+        notes = (
+            f"Upstream [AAswordman/Operit2](https://github.com/{UPSTREAM_REPO}) "
+            f"`{version}` prebuilt Linux x86_64 archive mirror for `github:{repo}` "
+            f"(AGPL-3.0; source code available in the upstream repository)."
+        )
+        cmd = [
+            "gh",
+            "release",
+            "create",
+            tag,
+            *file_args,
+            "-R",
+            repo,
+            "--title",
+            tag,
+            "--notes",
+            notes,
+        ]
+        if "-" in version:
+            cmd.append("--prerelease")
+        run(cmd)
+
+    raw = run(["gh", "release", "view", tag, "-R", repo, "--json", "assets"])
+    return json.loads(raw).get("assets", [])
+
+
+def handle_local_or_publish(args: argparse.Namespace) -> None:
+    archives, version = resolve_local_archives(args)
+    if args.publish and set(archives.keys()) != {"cli", "app"}:
+        raise SystemExit("--publish 需要同时提供 --cli 与 --app，确保主分支所有产物都有公开 URL")
+
+    data = load_sources()
+    local_hashes: dict[str, str] = {}
+
+    for kind, path in archives.items():
         store_path = run(["nix", "store", "add-file", str(path)])
         sri_hash = run(["nix", "hash", "file", "--sri", str(path)])
+        local_hashes[kind] = sri_hash
         print(f"{kind}: {path.name}")
         print(f"  store: {store_path}")
         print(f"  hash:  {sri_hash}")
-        text = update_asset_block(
-            text,
-            kind,
-            "x86_64-linux",
-            filename=path.name,
-            url=None,
-            sri_hash=sri_hash,
-        )
 
-    assert version is not None
-    text = update_version(text, version)
-    SOURCE_NIX.write_text(text, encoding="utf-8")
-    print(f"\n已更新 {SOURCE_NIX.relative_to(REPO_ROOT)}（version = {version}）")
+    if args.publish:
+        tag = f"v{version}"
+        print(f"\n正在上传归档到 {args.release_repo} Release {tag} ...")
+        uploaded_assets = ensure_release_and_upload(
+            repo=args.release_repo,
+            tag=tag,
+            version=version,
+            files=list(archives.values()),
+        )
+        by_name = {asset["name"]: asset for asset in uploaded_assets}
+
+        for kind, path in archives.items():
+            asset = by_name.get(path.name)
+            if asset is None:
+                raise SystemExit(f"Release {tag} 未找到已上传资产 {path.name}")
+            remote_sri = convert_github_sha256_to_sri(asset.get("digest") or "")
+            if remote_sri != local_hashes[kind]:
+                raise SystemExit(
+                    f"远端哈希校验失败（{path.name}）：local={local_hashes[kind]} remote={remote_sri}"
+                )
+            data["assets"][kind][SYSTEM] = {
+                "filename": path.name,
+                "url": asset["url"],
+                "hash": remote_sri,
+            }
+            print(f"  published {kind}: {asset['url']}")
+    else:
+        for kind, path in archives.items():
+            data["assets"][kind][SYSTEM] = {
+                "filename": path.name,
+                "url": None,
+                "hash": local_hashes[kind],
+            }
+
+    data["version"] = version
+    save_sources(data)
+    print(f"\n已更新 {SOURCES_JSON.relative_to(REPO_ROOT)}（version = {version}）")
 
 
 def handle_release(args: argparse.Namespace) -> None:
@@ -126,57 +198,59 @@ def handle_release(args: argparse.Namespace) -> None:
             "tagName,assets",
         ]
     )
-    data = json.loads(raw)
-    assets = data.get("assets", [])
+    release_assets = json.loads(raw).get("assets", [])
 
     def find_asset(prefix: str) -> dict:
-        for asset in assets:
+        for asset in release_assets:
             name = asset.get("name", "")
             if name.startswith(prefix) and name.endswith(".tar.gz"):
                 return asset
         raise SystemExit(f"Release {args.tag} 缺少 {prefix}*.tar.gz 资产")
 
-    cli_asset = find_asset("operit2-cli-linux-x86_64-")
-    app_asset = find_asset("operit2-app-linux-x86_64-")
+    cli_asset = find_asset(f"operit2-cli-linux-{SYSTEM.split('-')[0]}-")
+    app_asset = find_asset(f"operit2-app-linux-{SYSTEM.split('-')[0]}-")
 
     version = args.version or infer_version(cli_asset["name"])
-    text = SOURCE_NIX.read_text(encoding="utf-8")
+    data = load_sources()
 
     for kind, asset in (("cli", cli_asset), ("app", app_asset)):
-        digest = asset.get("digest") or ""
-        if not digest.startswith("sha256:"):
-            raise SystemExit(f"Release 资产 {asset['name']} 缺少 sha256 digest")
-        hex_digest = digest.removeprefix("sha256:")
-        sri_hash = run(["nix", "hash", "convert", "--hash-algo", "sha256", "--to", "sri", hex_digest])
+        sri_hash = convert_github_sha256_to_sri(asset.get("digest") or "")
         url = asset["url"]
         print(f"{kind}: {asset['name']}")
         print(f"  url:  {url}")
         print(f"  hash: {sri_hash}")
-        text = update_asset_block(
-            text,
-            kind,
-            "x86_64-linux",
-            filename=asset["name"],
-            url=url,
-            sri_hash=sri_hash,
-        )
+        data["assets"][kind][SYSTEM] = {
+            "filename": asset["name"],
+            "url": url,
+            "hash": sri_hash,
+        }
 
-    text = update_version(text, version)
-    SOURCE_NIX.write_text(text, encoding="utf-8")
-    print(f"\n已更新 {SOURCE_NIX.relative_to(REPO_ROOT)}（version = {version}）")
+    data["version"] = version
+    save_sources(data)
+    print(f"\n已更新 {SOURCES_JSON.relative_to(REPO_ROOT)}（version = {version}）")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", help="本地 operit2-cli-linux-x86_64-*.tar.gz 路径")
     parser.add_argument("--app", help="本地 operit2-app-linux-x86_64-*.tar.gz 路径")
-    parser.add_argument("--tag", help="从 GitHub Release tag 拉取 Linux 归档")
-    parser.add_argument("--repo", default=DEFAULT_REPO, help=f"GitHub 仓库（默认 {DEFAULT_REPO}）")
+    parser.add_argument(
+        "--publish",
+        action="store_true",
+        help=f"上传本地归档至 {RELEASE_REPO} GitHub Release 并写入公开 URL",
+    )
+    parser.add_argument(
+        "--release-repo",
+        default=RELEASE_REPO,
+        help=f"发布预览归档的 GitHub 仓库（默认 {RELEASE_REPO}）",
+    )
+    parser.add_argument("--tag", help="从上游 GitHub Release tag 拉取 Linux 归档")
+    parser.add_argument("--repo", default=UPSTREAM_REPO, help=f"上游 GitHub 仓库（默认 {UPSTREAM_REPO}）")
     parser.add_argument("--version", help="显式指定版本号（默认从文件名推断）")
     args = parser.parse_args()
 
-    if args.tag and (args.cli or args.app):
-        raise SystemExit("--tag 与 --cli/--app 不能混用")
+    if args.tag and (args.cli or args.app or args.publish):
+        raise SystemExit("--tag 与 --cli/--app/--publish 不能混用")
     if not args.tag and not args.cli and not args.app:
         parser.print_help()
         return 2
@@ -184,9 +258,11 @@ def main() -> int:
     if args.tag:
         handle_release(args)
     else:
-        handle_local(args)
+        handle_local_or_publish(args)
 
-    print("接着自查：nix build .#operit2-cli && nix build .#operit2-desktop && nix flake check")
+    print(
+        "接着自查：nix fmt -- --check $(git ls-files '*.nix') && nix build .#operit2-cli -L && nix build .#operit2-desktop -L && nix flake check -L"
+    )
     return 0
 
 

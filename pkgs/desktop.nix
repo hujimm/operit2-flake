@@ -31,7 +31,6 @@
   libgbm,
   libGL,
   libpulseaudio,
-  libsecret,
   libsoup_3,
   libva,
   libxcb,
@@ -61,14 +60,6 @@
 # Flutter Bridge、本地推理及全部内置插件）。
 let
   source = callPackage ./source.nix { };
-
-  gstPlugins = with gst_all_1; [
-    gstreamer
-    gst-plugins-base
-    gst-plugins-good
-    gst-plugins-bad
-    gst-libav
-  ];
 
   runtimeTools = [
     xrandr
@@ -129,7 +120,6 @@ stdenv.mkDerivation {
     libgbm
     libGL
     libpulseaudio
-    libsecret
     libsoup_3
     libva
     libxcb
@@ -184,10 +174,10 @@ stdenv.mkDerivation {
     )
 
     # 在 gappsWrapperArgsHook 填好 gappsWrapperArgs 后，为唯一入口生成单层 wrapper。
+    # gappsWrapperArgs 已自动为 buildInputs 中的 gst_all_1.* 注入正确的 GST_PLUGIN_SYSTEM_PATH_1_0。
     makeWrapper "$appDir/operit2" "$out/bin/operit2-desktop" \
       "''${gappsWrapperArgs[@]}" \
       --prefix PATH : "${lib.makeBinPath runtimeTools}" \
-      --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : "${lib.makeSearchPath "lib/gstreamer-1.0" gstPlugins}" \
       --set GST_PLUGIN_SCANNER "${gst_all_1.gstreamer}/libexec/gstreamer-1.0/gst-plugin-scanner"
   '';
 

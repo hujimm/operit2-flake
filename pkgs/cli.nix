@@ -42,12 +42,9 @@ stdenv.mkDerivation {
     makeWrapper
   ];
 
-  # operit-linux-ui-provider 依赖随包分发的私有库，保留其 $ORIGIN 相对 RPATH。
+  # operit2-cli 本体为 static-pie，operit-linux-ui-provider 的依赖（含 libstdc++/libgcc_s）
+  # 全在随包分发的私有 lib/ 中，仅需保留 $ORIGIN RPATH 与 glibc 动态链接修补，无需额外 buildInputs。
   autoPatchelfFlags = [ "--preserve-origin" ];
-
-  # operit2-cli 本体为 static-pie，operit-linux-ui-provider 的依赖全在其私有 lib/ 中，
-  # 仅需让 autoPatchelf 收录标准 C/数学库所在路径并保留其私有库搜索路径。
-  buildInputs = [ stdenv.cc.cc.lib ];
 
   dontConfigure = true;
   dontBuild = true;

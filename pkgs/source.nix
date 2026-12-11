@@ -3,13 +3,13 @@
   requireFile,
   lib,
 }:
-# 唯一的上游版本锁定点：预编译 Linux CLI 与桌面端归档。
-# 升级使用 `python3 pkgs/update.py`（支持本地 `--cli`/`--app` 或远端 `--tag`）。
+# 上游预编译 Linux 归档获取逻辑；版本、文件名、URL 与哈希见同目录 `sources.json`。
 let
-  version = "2.0.0-preview.50";
+  data = builtins.fromJSON (builtins.readFile ./sources.json);
+  inherit (data) version assets;
 
-  # 若 url 非空则直接 fetchurl；若为 null（例如尚未挂到公开 Release 的私有/测试归档），
-  # 改用 requireFile 并提示用户执行 `nix store add-file`。
+  # 若 url 非空则直接 fetchurl；若为 null（例如本地试构建阶段），
+  # 改用 requireFile 并覆写 AGPL-3.0 许可（requireFile 默认标记 unfree 会阻塞未开 allowUnfree 的求值）。
   fetchAsset =
     {
       filename,
@@ -34,23 +34,6 @@ let
         (_: {
           meta.license = lib.licenses.agpl3Only;
         });
-
-  assets = {
-    cli = {
-      x86_64-linux = {
-        filename = "operit2-cli-linux-x86_64-2.0.0-preview.50.tar.gz";
-        url = null;
-        hash = "sha256-2xAiyy3IkLYfNF1c/qiuGBbZp+PD8KXJ4KPtbkdDMcY=";
-      };
-    };
-    app = {
-      x86_64-linux = {
-        filename = "operit2-app-linux-x86_64-2.0.0-preview.50.tar.gz";
-        url = null;
-        hash = "sha256-YBgQdAQ/UzLU56A+NhO/2vi6Mu9sWd0FOzDElXU7z9I=";
-      };
-    };
-  };
 
   getAsset =
     kind: system:
