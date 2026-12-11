@@ -12,7 +12,7 @@
   atk,
   ayatana-ido,
   cairo,
-  ffmpeg_6,
+  ffmpeg_6-headless,
   fontconfig,
   freetype,
   fribidi,
@@ -61,6 +61,19 @@
 let
   source = callPackage ./source.nix { };
 
+  # 上游 linux_ocr 仅传 eng/chi_sim/jpn/kor 四种语言；全量 tessdata 约 1 GiB。
+  tesseract' = tesseract.override {
+    enableLanguages = [
+      "eng"
+      "chi_sim"
+      "jpn"
+      "kor"
+    ];
+  };
+
+  # mbrola 语音库约 645 MiB；上游仅调用 espeak-ng 内置语音。
+  espeak-ng' = espeak-ng.override { mbrolaSupport = false; };
+
   runtimeTools = [
     xrandr
     libnotify
@@ -73,8 +86,8 @@ let
     inetutils
     alsa-utils
     bluez
-    espeak-ng
-    tesseract
+    espeak-ng'
+    tesseract'
     gnome-screenshot
   ];
 in
@@ -97,7 +110,8 @@ stdenv.mkDerivation {
     atk
     ayatana-ido
     cairo
-    ffmpeg_6
+    # 仅 libfvp.so 需要 libavcodec.so.60 与 libavutil.so.58；完整版会连带拉入 SDL、zenity 与 gtk4。
+    ffmpeg_6-headless
     fontconfig
     freetype
     fribidi

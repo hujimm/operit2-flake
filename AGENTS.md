@@ -21,11 +21,12 @@
 ## 仓库结构
 
 ```
-flake.nix                 # packages / overlays / nixosModules / formatter / checks
+flake.nix                 # packages / overlays / apps / nixosModules / formatter / checks
+checks.nix                # 自动化验收：冒烟测试、wrapper/路径断言、闭包体积预算与 module-eval
 pkgs/sources.json         # 唯一版本清单数据：version / filename / url / hash
 pkgs/source.nix           # 归档获取逻辑（fetchurl / 本地 pre-flight requireFile）与 meta
 pkgs/cli.nix              # CLI / TUI / Link 节点（打包预编译 cli 归档）
-pkgs/desktop.nix          # Flutter 桌面 GUI（打包预编译 app 归档，两段隔离 patchelf）
+pkgs/desktop.nix          # Flutter 桌面 GUI（打包预编译 app 归档，两段隔离 patchelf 与闭包裁剪）
 pkgs/update.py            # 升级脚本：--publish 公开发布 / 本地试构建 / 上游 --tag
 modules/nixos-link.nix    # services.operit2-link（唯一的模块）
 ```
@@ -52,39 +53,41 @@ modules/nixos-link.nix    # services.operit2-link（唯一的模块）
 - **两段隔离 `autoPatchelf`（`dontAutoPatchelf = true`）**：主体文件使用 nixpkgs GTK3 / WebKitGTK 4.1 / FFmpeg 6 / GStreamer；`operit-linux-ui/` 自带 Debian 编译的私有 GTK / GStreamer / PipeWire 库。混用同一搜索路径会导致主程序 `libwebkit2gtk-4.1` 误链接私有 `libgtk-3.so.0` 产生符号冲突，必须在 `postFixup` 用两个独立子 shell 分别执行 `autoPatchelf`。
 - **禁止 `wrapGAppsHook3` 扫描 `libexec/`（`dontWrapGApps = true`）**：`operit2-cli` 与 `operit-core` 原生启动器将 `/proc/self/exe` 替换为 `.runtime` 后缀定位根目录；被改名为 `.operit2-cli-wrapped` 会启动失败。通过 `dontWrapGApps = true` 保留文件名，`gappsWrapperArgsHook` 仍在 `preFixup` 填充 `gappsWrapperArgs`，最后在 `postFixup` 单层 `makeWrapper` `$out/bin/operit2-desktop`。
 - **GStreamer 多输出注意**：`wrapGAppsHook3` 会自动为 `buildInputs` 中的 `gst_all_1.*` 注入正确的 `GST_PLUGIN_SYSTEM_PATH_1_0`，禁止再手动 `--prefix GST_PLUGIN_SYSTEM_PATH_1_0`（不仅重复，且 `gst_all_1.gstreamer` 默认输出 `-bin` 中并无 `lib/gstreamer-1.0`）。
+- **桌面闭包裁剪**：
+  - `tesseract` 仅启用 `eng` / `chi_sim` / `jpn` / `kor`（上游 `linux_ocr` 仅调用这四种语言，避免拉入约 1 GiB 全量语言包）；
+  - `espeak-ng` 关闭 `mbrolaSupport`（避免拉入约 645 MiB mbrola 语音库，上游仅使用内置语音）；
+  - 使用 `ffmpeg_6-headless`（仅 `libfvp.so` 需要 `libavcodec.so.60` 与 `libavutil.so.58`，避免完整版连带拉入 SDL、zenity 与 gtk4）。
+
+### 4. 闭包预算（`checks.nix`）
+
+- `cli-closure-budget` 与 `desktop-closure-budget` 通过 `pkgs.closureInfo` 监控总 NAR 闭包大小（按实测值 × 1.15 向上取整至 MiB 设限）。升级若触发超预算报错，先用 `nix path-info -rSh` / `nix why-depends` 审计新增依赖是否合理，确认无误后再调整预算常量。
 
 ## 发布与升级流程
+
+`nix run .#update` 会依次调用 `pkgs/update.py` 更新清单、构建双端产物并执行 `nix flake check -L`（不自动提交）。
 
 ### 1. 正式版前（作者提供本地归档 → 本仓库 Release 公开分发）
 
 ```sh
-# 第一步（可选）：本地先试构建验通
+# 第一步（可选）：本地先试构建验通（写入 url: null 后仅校验 module-eval，构建需手动 nix build）
 python3 pkgs/update.py --cli <cli.tar.gz> --app <app.tar.gz>
-nix build .#operit2-cli -L && nix build .#operit2-desktop -L
+nix build .#operit2-cli .#operit2-desktop --no-link -L
 
-# 第二步：上传至 hujimm/operit2-flake GitHub Release 并写入公开 URL
-python3 pkgs/update.py --cli <cli.tar.gz> --app <app.tar.gz> --publish
+# 第二步：上传至 hujimm/operit2-flake GitHub Release、写入公开 URL 并自动构建验收
+nix run .#update -- --cli <cli.tar.gz> --app <app.tar.gz> --publish
 ```
 
 ### 2. 正式版后（上游 GitHub Release 已附带 Linux 归档）
 
 ```sh
-python3 pkgs/update.py --tag v2.0.0
+nix run .#update -- --tag v2.0.0
 ```
 
 ## 全量验收命令
 
 ```sh
 nix fmt -- --check $(git ls-files '*.nix')
-nix develop -c sh -c 'statix check . && deadnix .'
-nix build .#operit2-cli -L
-./result/bin/operit2 --help
-./result/bin/operit2 gateway help
-./result/bin/operit2 cli link --help
-nix-store -q --references ./result | sort
-nix build .#operit2-desktop -L
-./result/libexec/operit2-desktop/operit2-cli --help
-nix-store -q --references ./result | sort
-grep -E 'GST_PLUGIN' ./result/bin/operit2-desktop
 nix flake check -L
 ```
+
+`checks.nix` 已覆盖：`operit2-cli`、`operit2-desktop`、`cli-smoke`（CLI 子命令帮助）、`desktop-smoke`（`operit2-cli --help`、无 `.operit2-cli-wrapped`、`GST_PLUGIN_SYSTEM_PATH_1_0` 无重复路径且无 `-bin/lib/gstreamer-1.0`、tesseract 4 种语言就绪）、`cli-closure-budget`、`desktop-closure-budget` 与 `module-eval`。静态检查可另行运行 `nix develop -c sh -c 'statix check . && deadnix .'`。

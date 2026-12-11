@@ -88,12 +88,13 @@ operit2 cli link space approve <device-name>
 
 - `packages.x86_64-linux.operit2-cli`（`default`）
 - `packages.x86_64-linux.operit2-desktop`
+- `apps.x86_64-linux.update`：一站式更新清单并触发构建与验收
 - `overlays.default`：注入 `pkgs.operit2-cli` / `pkgs.operit2-desktop`
 - `nixosModules.link` / `nixosModules.default`：`services.operit2-link`
 - `formatter.x86_64-linux`：`nixfmt`
 - `devShells.x86_64-linux.default`：`nixd` / `nixfmt` / `statix` / `deadnix`
-- `checks.x86_64-linux`：`operit2-cli`、`operit2-desktop`、`module-eval`
+- `checks.x86_64-linux`：`operit2-cli`、`operit2-desktop`、`cli-smoke`、`desktop-smoke`、`cli-closure-budget`、`desktop-closure-budget`、`module-eval`
 
 ## 维护与发布
 
-版本清单数据位于 [pkgs/sources.json](./pkgs/sources.json)，通过 [pkgs/update.py](./pkgs/update.py) 发布至 GitHub Releases 或同步上游正式版 Release；完整维护规范与验收命令见 [AGENTS.md](./AGENTS.md)。
+版本清单数据位于 [pkgs/sources.json](./pkgs/sources.json)，通过 `nix run .#update`（底层调用 [pkgs/update.py](./pkgs/update.py)）发布至 GitHub Releases 或同步上游正式版 Release，并自动执行构建与 `nix flake check`；完整维护规范见 [AGENTS.md](./AGENTS.md)。

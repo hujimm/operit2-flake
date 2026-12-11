@@ -13,11 +13,14 @@
       source = pkgs.callPackage ./pkgs/source.nix { };
     in
     {
-      packages.${system} = rec {
-        operit2-cli = pkgs.callPackage ./pkgs/cli.nix { };
-        operit2-desktop = pkgs.callPackage ./pkgs/desktop.nix { };
-        default = operit2-cli;
-      };
+      packages.${system} =
+        let
+          p = self.overlays.default pkgs pkgs;
+        in
+        {
+          inherit (p) operit2-cli operit2-desktop;
+          default = p.operit2-cli;
+        };
 
       # 装了这个之后，NixOS 和 Home Manager 里都能直接写
       # `environment.systemPackages = [ pkgs.operit2-desktop ]`。
@@ -43,49 +46,41 @@
         ];
       };
 
-      # 模块求值检查始终运行；当 pkgs/source.nix 中的归档均配有公开 url 时，
-      # 自动一并纳入 operit2-cli 与 operit2-desktop 构建检查。
-      checks.${system} =
-        nixpkgs.lib.optionalAttrs source.hasRemoteUrl {
-          inherit (self.packages.${system}) operit2-cli operit2-desktop;
-        }
-        // {
-          module-eval =
-            let
-              node =
-                (nixpkgs.lib.nixosSystem {
-                  inherit system;
-                  modules = [
-                    self.nixosModules.link
-                    {
-                      system.stateVersion = "26.05";
-                      users.users.operit2 = {
-                        isSystemUser = true;
-                        group = "operit2";
-                        home = "/home/operit2";
-                      };
-                      services.operit2-link = {
-                        enable = true;
-                        user = "operit2";
-                        bindAddress = "10.0.0.1";
-                        firewallInterfaces = [ "tun0" ];
-                      };
-                    }
-                  ];
-                }).config.systemd.services.operit2-link;
-            in
-            pkgs.runCommand "operit2-link-module-check" { } ''
-              test '${node.serviceConfig.User}' = operit2
-              test '${node.serviceConfig.KillSignal}' = SIGINT
-              test '${node.environment.HOME}' = /home/operit2
-              grep -q -- '--no-discovery' <<'EOF'
-              ${node.serviceConfig.ExecStart}
-              EOF
-              grep -q -- '--bind 10.0.0.1:37195' <<'EOF'
-              ${node.serviceConfig.ExecStart}
-              EOF
-              touch $out
+      apps.${system}.update = {
+        type = "app";
+        program = nixpkgs.lib.getExe (
+          pkgs.writeShellApplication {
+            name = "operit2-update";
+            runtimeInputs = with pkgs; [
+              python3
+              gh
+              git
+            ];
+            text = ''
+              for arg in "$@"; do
+                case "$arg" in
+                  -h | --help) exec python3 ${./pkgs/update.py} "$@" ;;
+                esac
+              done
+
+              python3 ${./pkgs/update.py} "$@"
+              nix build .#operit2-cli .#operit2-desktop --no-link -L
+              nix flake check -L
+              git diff --stat
+              echo "确认无误后 git commit && git push"
             '';
-        };
+          }
+        );
+      };
+
+      checks.${system} = import ./checks.nix {
+        inherit
+          pkgs
+          self
+          system
+          nixpkgs
+          source
+          ;
+      };
     };
 }

@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """更新 Operit2 预编译 Linux 归档清单（pkgs/sources.json）。
 
-支持三种模式：
+推荐通过 flake app 一站式执行（自动接续构建与 nix flake check）：
   1. 公开发布模式（正式版前由维护者托管在本仓库 GitHub Releases 分发）：
-     python3 pkgs/update.py --cli <cli.tar.gz> --app <app.tar.gz> --publish
+     nix run .#update -- --cli <cli.tar.gz> --app <app.tar.gz> --publish
 
   2. 本地试构建模式（仅在本机 pre-flight 验证，不发布、不推送）：
-     python3 pkgs/update.py --cli <cli.tar.gz> --app <app.tar.gz>
+     nix run .#update -- --cli <cli.tar.gz> --app <app.tar.gz>
 
   3. 上游官方 Release 模式（上游发布包含 Linux 归档的官方 Release 时）：
-     python3 pkgs/update.py --tag v2.0.0
+     nix run .#update -- --tag v2.0.0
 
+也可单独调用 `python3 pkgs/update.py ...` 仅更新清单，再自行验收。
 依赖：nix（本地模式）；gh + nix（公开发布 / 上游 Release 模式）。
 """
 
@@ -26,10 +27,22 @@ from pathlib import Path
 UPSTREAM_REPO = "AAswordman/Operit2"
 RELEASE_REPO = "hujimm/operit2-flake"
 SYSTEM = "x86_64-linux"
-REPO_ROOT = Path(__file__).resolve().parent.parent
-SOURCES_JSON = REPO_ROOT / "pkgs" / "sources.json"
 
 VERSION_RE = re.compile(r"operit2-(?:cli|app)-linux-(?:x86_64|aarch64)-(.+)\.tar\.gz$")
+
+
+def find_repo_root() -> Path:
+    completed = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        text=True,
+        capture_output=True,
+    )
+    if completed.returncode != 0:
+        raise SystemExit("请在 operit2-flake 仓库内运行")
+    root = Path(completed.stdout.strip())
+    if not (root / "pkgs" / "sources.json").is_file():
+        raise SystemExit("请在 operit2-flake 仓库内运行")
+    return root
 
 
 def run(command: list[str]) -> str:
@@ -44,12 +57,12 @@ def infer_version(filename: str) -> str:
     return match.group(1)
 
 
-def load_sources() -> dict:
-    return json.loads(SOURCES_JSON.read_text(encoding="utf-8"))
+def load_sources(sources_json: Path) -> dict:
+    return json.loads(sources_json.read_text(encoding="utf-8"))
 
 
-def save_sources(data: dict) -> None:
-    SOURCES_JSON.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+def save_sources(sources_json: Path, data: dict) -> None:
+    sources_json.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def resolve_local_archives(args: argparse.Namespace) -> tuple[dict[str, Path], str]:
@@ -130,12 +143,13 @@ def ensure_release_and_upload(
     return json.loads(raw).get("assets", [])
 
 
-def handle_local_or_publish(args: argparse.Namespace) -> None:
+def handle_local_or_publish(args: argparse.Namespace, repo_root: Path) -> None:
     archives, version = resolve_local_archives(args)
     if args.publish and set(archives.keys()) != {"cli", "app"}:
         raise SystemExit("--publish 需要同时提供 --cli 与 --app，确保主分支所有产物都有公开 URL")
 
-    data = load_sources()
+    sources_json = repo_root / "pkgs" / "sources.json"
+    data = load_sources(sources_json)
     local_hashes: dict[str, str] = {}
 
     for kind, path in archives.items():
@@ -181,11 +195,11 @@ def handle_local_or_publish(args: argparse.Namespace) -> None:
             }
 
     data["version"] = version
-    save_sources(data)
-    print(f"\n已更新 {SOURCES_JSON.relative_to(REPO_ROOT)}（version = {version}）")
+    save_sources(sources_json, data)
+    print(f"\n已更新 {sources_json.relative_to(repo_root)}（version = {version}）")
 
 
-def handle_release(args: argparse.Namespace) -> None:
+def handle_release(args: argparse.Namespace, repo_root: Path) -> None:
     raw = run(
         [
             "gh",
@@ -211,7 +225,8 @@ def handle_release(args: argparse.Namespace) -> None:
     app_asset = find_asset(f"operit2-app-linux-{SYSTEM.split('-')[0]}-")
 
     version = args.version or infer_version(cli_asset["name"])
-    data = load_sources()
+    sources_json = repo_root / "pkgs" / "sources.json"
+    data = load_sources(sources_json)
 
     for kind, asset in (("cli", cli_asset), ("app", app_asset)):
         sri_hash = convert_github_sha256_to_sri(asset.get("digest") or "")
@@ -226,8 +241,8 @@ def handle_release(args: argparse.Namespace) -> None:
         }
 
     data["version"] = version
-    save_sources(data)
-    print(f"\n已更新 {SOURCES_JSON.relative_to(REPO_ROOT)}（version = {version}）")
+    save_sources(sources_json, data)
+    print(f"\n已更新 {sources_json.relative_to(repo_root)}（version = {version}）")
 
 
 def main() -> int:
@@ -255,14 +270,12 @@ def main() -> int:
         parser.print_help()
         return 2
 
+    repo_root = find_repo_root()
     if args.tag:
-        handle_release(args)
+        handle_release(args, repo_root)
     else:
-        handle_local_or_publish(args)
+        handle_local_or_publish(args, repo_root)
 
-    print(
-        "接着自查：nix fmt -- --check $(git ls-files '*.nix') && nix build .#operit2-cli -L && nix build .#operit2-desktop -L && nix flake check -L"
-    )
     return 0
 
 
