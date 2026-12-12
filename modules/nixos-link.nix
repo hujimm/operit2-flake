@@ -136,10 +136,12 @@ in
         User = cfg.user;
         WorkingDirectory = userHome;
         # 上游 hosts/linux/src/plugin_sdk_ipc.rs 启动时会通过 zbus::Builder::session() 连接 session D-Bus；
-        # 无界面 systemd 系统服务默认没有 DBUS_SESSION_BUS_ADDRESS，用 dbus-run-session 提供私有会话总线。
+        # 无界面 systemd 系统服务默认没有 DBUS_SESSION_BUS_ADDRESS，用 dbus-run-session 提供私有会话总线；
+        # systemd 默认 PATH 不含 dbus-daemon，必须显式传入 --dbus-daemon。
         ExecStart = lib.escapeShellArgs (
           [
             "${pkgs.dbus}/bin/dbus-run-session"
+            "--dbus-daemon=${pkgs.dbus}/bin/dbus-daemon"
             "--"
             "${cfg.package}/bin/operit2"
           ]
