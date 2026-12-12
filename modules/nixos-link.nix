@@ -135,7 +135,16 @@ in
         Type = "simple";
         User = cfg.user;
         WorkingDirectory = userHome;
-        ExecStart = lib.escapeShellArgs ([ "${cfg.package}/bin/operit2" ] ++ listenArgs);
+        # 上游 hosts/linux/src/plugin_sdk_ipc.rs 启动时会通过 zbus::Builder::session() 连接 session D-Bus；
+        # 无界面 systemd 系统服务默认没有 DBUS_SESSION_BUS_ADDRESS，用 dbus-run-session 提供私有会话总线。
+        ExecStart = lib.escapeShellArgs (
+          [
+            "${pkgs.dbus}/bin/dbus-run-session"
+            "--"
+            "${cfg.package}/bin/operit2"
+          ]
+          ++ listenArgs
+        );
         # hosts/unix/daemon.rs::termination_signal 监听 SIGTERM。
         KillSignal = "SIGTERM";
         TimeoutStopSec = 20;

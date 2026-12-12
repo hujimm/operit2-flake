@@ -126,6 +126,9 @@ nixpkgs.lib.optionalAttrs source.hasRemoteUrl {
       test '${toString node.serviceConfig.TimeoutStopSec}' = 20
       test '${node.environment.HOME}' = /home/operit2
       test '${node.environment.OPERIT_CLI_SECRET_STORE}' = file
+      grep -q -- 'dbus-run-session' <<'EOF'
+      ${node.serviceConfig.ExecStart}
+      EOF
       grep -q -- '--no-discovery' <<'EOF'
       ${node.serviceConfig.ExecStart}
       EOF
