@@ -33,7 +33,7 @@ modules/nixos-link.nix    # services.operit2-link（唯一的模块）
 
 **只保留一个模块**：只有它做了 systemd 才知道的事（用户、HOME、文件密钥、SIGTERM、防火墙与可选严格沙箱）。
 只装 CLI/GUI 不需要模块，`environment.systemPackages = [ pkgs.operit2-desktop ]` 即可。
-配对、Space 成员、凭据是运行时状态，不要做成 option；`modules/nixos-link.nix` 使用 `dbus-run-session`（上游 `plugin_sdk_ipc.rs` 启动必连 session D-Bus，无头系统服务缺少 `DBUS_SESSION_BUS_ADDRESS`）、`SIGTERM`（`TimeoutStopSec = 20`）与 `OPERIT_CLI_SECRET_STORE=file`，且在 `strictSandbox = true` 时刻意不启用 `PrivateTmp`（保证无 `XDG_RUNTIME_DIR` 时仍可经 `/tmp` 附着控制 socket）。
+配对、Space 成员、凭据是运行时状态，不要做成 option；`modules/nixos-link.nix` 使用 `dbus-run-session`（上游 `plugin_sdk_ipc.rs` 启动必连 session D-Bus，无头系统服务缺少 `DBUS_SESSION_BUS_ADDRESS`）、`SIGTERM`（`TimeoutStopSec = 20`）与 `OPERIT_CLI_SECRET_STORE=file`，且在 `strictSandbox = true` 时设 `ReadWritePaths = [ userHome "/tmp" ]` 并刻意不启用 `PrivateTmp`（保证 `dbus-daemon` 及无 `XDG_RUNTIME_DIR` 时经 `/tmp` 附着控制 socket 可用）。
 
 ## 打包设计与关键约束
 

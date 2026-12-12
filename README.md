@@ -63,11 +63,11 @@ inputs.operit2 = {
 
 模块负责五件事：
 
-- 以 `user` 身份常驻运行 `operit2 cli link listen <transports> --bind ... --fixed-port --no-discovery`
+- 以 `user` 身份通过 `dbus-run-session` 常驻运行 `operit2 cli link listen <transports> --bind ... --fixed-port --no-discovery`（为无桌面会话的系统服务提供私有会话 D-Bus）
 - 注入 `HOME`（operit2 数据目录位于 `~/.local/share/operit2` 与 `~/.config/operit2`）与 `OPERIT_CLI_SECRET_STORE=file`（无桌面钥匙串时存为运行目录 0700/0600 文件密钥）
 - 使用 `SIGTERM`（20 秒超时）优雅停止
 - 按 `firewallInterfaces` 仅对指定网卡放行端口
-- 可选启用 `strictSandbox`（开启系统目录只读与内核权限限制；不设 `PrivateTmp`，以兼容无 `XDG_RUNTIME_DIR` 时经 `/tmp` 附着控制通道）
+- 可选启用 `strictSandbox`（开启系统目录只读与内核权限限制；同时放行 `userHome` 与 `/tmp` 并保持禁用 `PrivateTmp`，供 `dbus-daemon` 及无 `XDG_RUNTIME_DIR` 时经 `/tmp` 附着控制通道使用）
 
 `operit2 cli link listen` 会启动本地控制通道，同一用户下执行管理命令会自动附着到运行中的服务实例：
 
@@ -91,6 +91,10 @@ operit2 cli link space approve <device-name>
 ```
 
 可达性交给外部网络（EasyTier、WireGuard、Tailscale 或同机房），因此 `bindAddress` 通常填虚拟网卡地址。
+
+> 实用提示：
+> - **专职中继角色**：服务器节点入网后可在管理员设备将其设为 `Relay`（`operit2 cli link control identity set <node-id> Relay`），使其仅负责 24 小时多跳转发与异步存储副本，不承载 Agent 执行。
+> - **多设备直连配对**：同一 Space 内若有多台常用客户端（如手机 + 电脑）共连同一台 Relay，建议每台客户端都直接与该 Relay 配对一次以保留持久直连凭证，避免某一台客户端离线后另一台无法直连中继。
 
 ## 输出
 
