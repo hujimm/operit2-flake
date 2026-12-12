@@ -154,11 +154,14 @@ in
         RestartSec = 5;
       }
       // lib.optionalAttrs cfg.strictSandbox {
-        # 刻意不设 PrivateTmp：未设 XDG_RUNTIME_DIR 时 control.sock 回退到 /tmp，
-        # 开启 PrivateTmp 会导致同用户 SSH 后无法通过 `operit2 cli link ...` 附着到常驻实例。
+        # 刻意不设 PrivateTmp 且把 /tmp 放进 ReadWritePaths：ProtectSystem = "strict" 默认将 /tmp
+        # 设为只读，而 dbus-daemon 绑定总线与未设 XDG_RUNTIME_DIR 时 control.sock 回退都要写入 /tmp。
         NoNewPrivileges = true;
         ProtectSystem = "strict";
-        ReadWritePaths = [ userHome ];
+        ReadWritePaths = [
+          userHome
+          "/tmp"
+        ];
         ProtectKernelTunables = true;
         ProtectKernelModules = true;
         ProtectControlGroups = true;

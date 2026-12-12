@@ -119,6 +119,7 @@ nixpkgs.lib.optionalAttrs source.hasRemoteUrl {
     assert !(node.serviceConfig ? NoNewPrivileges);
     assert sandboxNode.serviceConfig.NoNewPrivileges;
     assert sandboxNode.serviceConfig.ProtectSystem == "strict";
+    assert builtins.elem "/tmp" sandboxNode.serviceConfig.ReadWritePaths;
     assert !(sandboxNode.serviceConfig ? PrivateTmp);
     pkgs.runCommand "operit2-link-module-check" { } ''
       test '${node.serviceConfig.User}' = operit2
