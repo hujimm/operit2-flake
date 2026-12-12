@@ -12,6 +12,8 @@
   xdg-utils,
   nodejs,
   python3,
+  # 精简无头服务端节点（Relay）不执行 Agent 脚本或浏览器打开，可关掉脚本运行时以省下约 200+ MiB 闭包。
+  withScriptingRuntimes ? true,
 }:
 # CLI / TUI，同时也是可常驻的无界面 Link 节点（直接打包上游预编译 Linux 归档）。
 let
@@ -25,13 +27,15 @@ let
     iproute2
     inetutils
     procps
+  ]
+  ++ lib.optionals withScriptingRuntimes [
     xdg-utils
     nodejs
     python3
   ];
 in
 stdenv.mkDerivation {
-  pname = "operit2-cli";
+  pname = if withScriptingRuntimes then "operit2-cli" else "operit2-cli-headless";
   inherit (source) version;
 
   src = source.getAsset "cli" stdenv.hostPlatform.system;

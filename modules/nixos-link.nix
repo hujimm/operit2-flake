@@ -3,7 +3,7 @@
 # 本仓库只提供这一个模块，因为只有它做了 systemd 才知道的事：
 #   * 以指定用户常驻运行 `operit2 cli link listen`；
 #   * systemd 默认不设 HOME，而 operit2 依赖 HOME 决定数据目录；
-#   * 保持监听进程退出信号策略一致（`SIGINT`）；
+#   * 保持监听进程退出信号策略一致（`SIGTERM`）；
 #   * 按组网网卡放行端口。
 # 只装 CLI 或 GUI 不需要模块：`pkgs.operit2-cli` / `pkgs.operit2-desktop` 一行即可。
 #
@@ -100,6 +100,8 @@ in
       example = [ "tun0" ];
       description = "只在这些网卡上放行 Link 端口。";
     };
+
+    strictSandbox = lib.mkEnableOption "启用严格 systemd 沙箱（适用于仅作 Relay/存储副本、不执行 Agent 任务的节点）";
   };
 
   config = lib.mkIf cfg.enable {
@@ -122,17 +124,37 @@ in
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
-      # systemd 服务默认没有 HOME，而 operit2 靠它决定数据目录。
-      environment.HOME = userHome;
+      environment = {
+        # systemd 服务默认没有 HOME，而 operit2 靠它决定数据目录。
+        HOME = userHome;
+        # 无界面服务器通常没有桌面 D-Bus 钥匙串，改用运行目录下的文件密钥存储（0700/0600）。
+        OPERIT_CLI_SECRET_STORE = "file";
+      };
 
       serviceConfig = {
         Type = "simple";
         User = cfg.user;
         WorkingDirectory = userHome;
         ExecStart = lib.escapeShellArgs ([ "${cfg.package}/bin/operit2" ] ++ listenArgs);
-        KillSignal = "SIGINT";
+        # hosts/unix/daemon.rs::termination_signal 监听 SIGTERM。
+        KillSignal = "SIGTERM";
+        TimeoutStopSec = 20;
         Restart = "on-failure";
         RestartSec = 5;
+      }
+      // lib.optionalAttrs cfg.strictSandbox {
+        # 刻意不设 PrivateTmp：未设 XDG_RUNTIME_DIR 时 control.sock 回退到 /tmp，
+        # 开启 PrivateTmp 会导致同用户 SSH 后无法通过 `operit2 cli link ...` 附着到常驻实例。
+        NoNewPrivileges = true;
+        ProtectSystem = "strict";
+        ReadWritePaths = [ userHome ];
+        ProtectKernelTunables = true;
+        ProtectKernelModules = true;
+        ProtectControlGroups = true;
+        ProtectClock = true;
+        LockPersonality = true;
+        RestrictSUIDSGID = true;
+        RestrictRealtime = true;
       };
     };
 

@@ -193,6 +193,11 @@ stdenv.mkDerivation {
       "''${gappsWrapperArgs[@]}" \
       --prefix PATH : "${lib.makeBinPath runtimeTools}" \
       --set GST_PLUGIN_SCANNER "${gst_all_1.gstreamer}/libexec/gstreamer-1.0/gst-plugin-scanner"
+
+    # 为仅安装桌面版的用户暴露随包附带的 CLI（命名避开 operit2-cli 的 operit2/operit 防冲突）；
+    # 使用 makeWrapper 而非符号链接，确保 /proc/self/exe 指向 $appDir/operit2-cli 以定位 .runtime。
+    makeWrapper "$appDir/operit2-cli" "$out/bin/operit2-desktop-cli" \
+      --prefix PATH : "${lib.makeBinPath runtimeTools}"
   '';
 
   desktopItems = [

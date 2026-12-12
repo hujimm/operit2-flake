@@ -31,9 +31,9 @@ pkgs/update.py            # 升级脚本：--publish 公开发布 / 本地试构
 modules/nixos-link.nix    # services.operit2-link（唯一的模块）
 ```
 
-**只保留一个模块**：只有它做了 systemd 才知道的事（用户、HOME、SIGINT、防火墙）。
+**只保留一个模块**：只有它做了 systemd 才知道的事（用户、HOME、文件密钥、SIGTERM、防火墙与可选严格沙箱）。
 只装 CLI/GUI 不需要模块，`environment.systemPackages = [ pkgs.operit2-desktop ]` 即可。
-配对、Space 成员、凭据是运行时状态，不要做成 option。
+配对、Space 成员、凭据是运行时状态，不要做成 option；`modules/nixos-link.nix` 使用 `SIGTERM`（`TimeoutStopSec = 20`）与 `OPERIT_CLI_SECRET_STORE=file`，且在 `strictSandbox = true` 时刻意不启用 `PrivateTmp`（保证无 `XDG_RUNTIME_DIR` 时仍可经 `/tmp` 附着控制 socket）。
 
 ## 打包设计与关键约束
 
@@ -43,15 +43,16 @@ modules/nixos-link.nix    # services.operit2-link（唯一的模块）
 - `url != null` 走 `fetchurl`（公开分支唯一合法状态）；本地预检时 `url == null` 走 `requireFile`（显式覆写 `meta.license = lib.licenses.agpl3Only` 避免被 nixpkgs 误判为 unfree）。
 - `checks.nix` 中的包构建、冒烟测试与闭包预算检查仅在 `source.hasRemoteUrl` 为 `true` 时纳入，`module-eval` 始终运行，确保公开 `main` 在 CI 上完整验收，而本地未发布预检阶段仍可校验模块。
 
-### 2. `operit2-cli`（`pkgs/cli.nix`）
+### 2. `operit2-cli` / `operit2-cli-headless`（`pkgs/cli.nix`）
 
 - `operit2` 为 static-pie，随包附带的 `operit-linux-ui/bin/operit-linux-ui-provider` 全部私有依赖（含 `libstdc++`、`libgcc_s`）都在 `operit-linux-ui/lib/` 内，因此无需额外 `buildInputs`。
 - `operit2` 与 `operit-linux-ui/` 必须同级安装在 `$out/libexec/operit2/`，满足 `hosts/linux/src/ui_provider.rs` 通过 `current_exe().parent()/operit-linux-ui` 查找的约定。
+- 通过 `withScriptingRuntimes ? true` 派生出 `operit2-cli-headless`（移除 `xdg-utils`、`nodejs`、`python3`，省去约 417 MiB），供仅作 Relay/存储副本的服务端使用。
 
 ### 3. `operit2-desktop`（`pkgs/desktop.nix`）
 
 - **两段隔离 `autoPatchelf`（`dontAutoPatchelf = true`）**：主体文件使用 nixpkgs GTK3 / WebKitGTK 4.1 / FFmpeg 6 / GStreamer；`operit-linux-ui/` 自带 Debian 编译的私有 GTK / GStreamer / PipeWire 库。混用同一搜索路径会导致主程序 `libwebkit2gtk-4.1` 误链接私有 `libgtk-3.so.0` 产生符号冲突，必须在 `postFixup` 用两个独立子 shell 分别执行 `autoPatchelf`。
-- **禁止 `wrapGAppsHook3` 扫描 `libexec/`（`dontWrapGApps = true`）**：`operit2-cli` 与 `operit-core` 原生启动器将 `/proc/self/exe` 替换为 `.runtime` 后缀定位根目录；被改名为 `.operit2-cli-wrapped` 会启动失败。通过 `dontWrapGApps = true` 保留文件名，`gappsWrapperArgsHook` 仍在 `preFixup` 填充 `gappsWrapperArgs`，最后在 `postFixup` 单层 `makeWrapper` `$out/bin/operit2-desktop`。
+- **禁止 `wrapGAppsHook3` 扫描 `libexec/`（`dontWrapGApps = true`）**：`operit2-cli` 与 `operit-core` 原生启动器将 `/proc/self/exe` 替换为 `.runtime` 后缀定位根目录；被改名为 `.operit2-cli-wrapped` 会启动失败。通过 `dontWrapGApps = true` 保留文件名，`gappsWrapperArgsHook` 仍在 `preFixup` 填充 `gappsWrapperArgs`，最后在 `postFixup` 单层 `makeWrapper` `$out/bin/operit2-desktop`；同时用 `makeWrapper` 暴露 `$out/bin/operit2-desktop-cli`（命名避开 `operit2-cli` 的 `operit2`/`operit` 防冲突，且不破坏 `.runtime` 查找）。
 - **GStreamer 多输出注意**：`wrapGAppsHook3` 会自动为 `buildInputs` 中的 `gst_all_1.*` 注入正确的 `GST_PLUGIN_SYSTEM_PATH_1_0`，禁止再手动 `--prefix GST_PLUGIN_SYSTEM_PATH_1_0`（不仅重复，且 `gst_all_1.gstreamer` 默认输出 `-bin` 中并无 `lib/gstreamer-1.0`）。
 - **桌面闭包裁剪**：
   - `tesseract` 仅启用 `eng` / `chi_sim` / `jpn` / `kor`（上游 `linux_ocr` 仅调用这四种语言，避免拉入约 1 GiB 全量语言包）；
@@ -60,7 +61,7 @@ modules/nixos-link.nix    # services.operit2-link（唯一的模块）
 
 ### 4. 闭包预算（`checks.nix`）
 
-- `cli-closure-budget` 与 `desktop-closure-budget` 通过 `pkgs.closureInfo` 监控总 NAR 闭包大小（按实测值 × 1.15 向上取整至 MiB 设限），预算常量定义在 `checks.nix` 顶部。
+- `cli-closure-budget`、`cli-headless-closure-budget` 与 `desktop-closure-budget` 通过 `pkgs.closureInfo` 监控总 NAR 闭包大小（按实测值 × 1.15 向上取整至 MiB 设限），预算常量定义在 `checks.nix` 顶部。
 
 ## 发布与升级流程
 
@@ -92,4 +93,4 @@ nix develop -c sh -c 'statix check . && deadnix .'
 nix flake check -L
 ```
 
-`checks.nix` 已覆盖：`operit2-cli`、`operit2-desktop`、`cli-smoke`（CLI 子命令帮助）、`desktop-smoke`（`operit2-cli --help`、无 `.operit2-cli-wrapped`、`GST_PLUGIN_SYSTEM_PATH_1_0` 无重复路径且无 `-bin/lib/gstreamer-1.0`、tesseract 4 种语言就绪）、`cli-closure-budget`、`desktop-closure-budget` 与 `module-eval`。
+`checks.nix` 已覆盖：`operit2-cli`、`operit2-cli-headless`、`operit2-desktop`、`cli-smoke`、`cli-headless-smoke`（含无 `python3`/`nodejs` 断言）、`desktop-smoke`（含 `operit2-desktop-cli --help`、无 `.operit2-cli-wrapped`、`GST_PLUGIN_SYSTEM_PATH_1_0` 无重复路径且无 `-bin/lib/gstreamer-1.0`、tesseract 4 种语言就绪）、`cli-closure-budget`、`cli-headless-closure-budget`、`desktop-closure-budget` 与 `module-eval`（同时校验默认配置与 `strictSandbox = true`）。

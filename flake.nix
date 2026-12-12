@@ -18,7 +18,7 @@
           p = self.overlays.default pkgs pkgs;
         in
         {
-          inherit (p) operit2-cli operit2-desktop;
+          inherit (p) operit2-cli operit2-cli-headless operit2-desktop;
           default = p.operit2-cli;
         };
 
@@ -26,6 +26,7 @@
       # `environment.systemPackages = [ pkgs.operit2-desktop ]`。
       overlays.default = final: _: {
         operit2-cli = final.callPackage ./pkgs/cli.nix { };
+        operit2-cli-headless = final.callPackage ./pkgs/cli.nix { withScriptingRuntimes = false; };
         operit2-desktop = final.callPackage ./pkgs/desktop.nix { };
       };
 

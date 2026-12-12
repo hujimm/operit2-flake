@@ -10,9 +10,11 @@
 let
   mib = 1024 * 1024;
   cliClosureBudgetBytes = 949 * mib;
+  cliHeadlessClosureBudgetBytes = 469 * mib;
   desktopClosureBudgetBytes = 2041 * mib;
 
   cli = self.packages.${system}.operit2-cli;
+  cliHeadless = self.packages.${system}.operit2-cli-headless;
   desktop = self.packages.${system}.operit2-desktop;
 
   mkBudgetCheck =
@@ -31,6 +33,7 @@ let
 in
 nixpkgs.lib.optionalAttrs source.hasRemoteUrl {
   operit2-cli = cli;
+  operit2-cli-headless = cliHeadless;
   operit2-desktop = desktop;
 
   cli-smoke = pkgs.runCommand "operit2-cli-smoke" { } ''
@@ -41,9 +44,23 @@ nixpkgs.lib.optionalAttrs source.hasRemoteUrl {
     touch "$out"
   '';
 
+  cli-headless-smoke =
+    let
+      info = pkgs.closureInfo { rootPaths = [ cliHeadless ]; };
+    in
+    pkgs.runCommand "operit2-cli-headless-smoke" { } ''
+      export HOME="$TMPDIR"
+      ${cliHeadless}/bin/operit2 --help >/dev/null
+      ${cliHeadless}/bin/operit2 gateway help >/dev/null
+      ${cliHeadless}/bin/operit2 cli link --help >/dev/null
+      ! grep -qE '^/nix/store/[a-z0-9]{32}-(python3|nodejs)' ${info}/store-paths
+      touch "$out"
+    '';
+
   desktop-smoke = pkgs.runCommand "operit2-desktop-smoke" { } ''
     export HOME="$TMPDIR"
     ${desktop}/libexec/operit2-desktop/operit2-cli --help >/dev/null
+    ${desktop}/bin/operit2-desktop-cli --help >/dev/null
 
     test ! -e ${desktop}/libexec/operit2-desktop/.operit2-cli-wrapped
     gst_entries="$(grep -o "^GST_PLUGIN_SYSTEM_PATH_1_0='/nix/store/[^']*" ${desktop}/bin/operit2-desktop)"
@@ -62,6 +79,9 @@ nixpkgs.lib.optionalAttrs source.hasRemoteUrl {
   '';
 
   cli-closure-budget = mkBudgetCheck "operit2-cli-closure-budget" cli cliClosureBudgetBytes;
+  cli-headless-closure-budget =
+    mkBudgetCheck "operit2-cli-headless-closure-budget" cliHeadless
+      cliHeadlessClosureBudgetBytes;
   desktop-closure-budget =
     mkBudgetCheck "operit2-desktop-closure-budget" desktop
       desktopClosureBudgetBytes;
@@ -69,7 +89,8 @@ nixpkgs.lib.optionalAttrs source.hasRemoteUrl {
 // {
   module-eval =
     let
-      node =
+      evalNode =
+        strictSandbox:
         (nixpkgs.lib.nixosSystem {
           inherit system;
           modules = [
@@ -86,15 +107,25 @@ nixpkgs.lib.optionalAttrs source.hasRemoteUrl {
                 user = "operit2";
                 bindAddress = "10.0.0.1";
                 firewallInterfaces = [ "tun0" ];
+                inherit strictSandbox;
               };
             }
           ];
         }).config.systemd.services.operit2-link;
+
+      node = evalNode false;
+      sandboxNode = evalNode true;
     in
+    assert !(node.serviceConfig ? NoNewPrivileges);
+    assert sandboxNode.serviceConfig.NoNewPrivileges;
+    assert sandboxNode.serviceConfig.ProtectSystem == "strict";
+    assert !(sandboxNode.serviceConfig ? PrivateTmp);
     pkgs.runCommand "operit2-link-module-check" { } ''
       test '${node.serviceConfig.User}' = operit2
-      test '${node.serviceConfig.KillSignal}' = SIGINT
+      test '${node.serviceConfig.KillSignal}' = SIGTERM
+      test '${toString node.serviceConfig.TimeoutStopSec}' = 20
       test '${node.environment.HOME}' = /home/operit2
+      test '${node.environment.OPERIT_CLI_SECRET_STORE}' = file
       grep -q -- '--no-discovery' <<'EOF'
       ${node.serviceConfig.ExecStart}
       EOF
