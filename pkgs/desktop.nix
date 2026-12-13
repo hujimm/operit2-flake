@@ -162,7 +162,13 @@ stdenv.mkDerivation {
     mkdir -p "$appDir" "$out/bin" "$out/share"
     cp -a operit2 operit2-cli operit2-cli.runtime operit-core operit-core.runtime \
       lib data operit-linux-ui "$appDir/"
-    cp -a share/icons "$out/share/icons"
+    # 部分预编译归档未附带 share/icons，回退到内置 1024x1024 图标保持桌面入口图标正常。
+    if [ -d share/icons ]; then
+      cp -a share/icons "$out/share/icons"
+    else
+      install -Dm644 data/flutter_assets/assets/images/operit_avatar.png \
+        "$out/share/icons/hicolor/1024x1024/apps/operit2.png"
+    fi
 
     runHook postInstall
   '';
