@@ -14,6 +14,13 @@
         "url": "https://github.com/hujimm/operit2-flake/releases/download/v2.0.0-preview.52/operit2-app-linux-x86_64-2.0.0-preview.52.tar.gz",
         "hash": "sha256-IXFWDh8RQUp6OD8HpqIew2t4U9qOGMA5gWv8LyQcAKU="
       }
+    },
+    "relay": {
+      "x86_64-linux": {
+        "filename": "operit2-relay-linux-x86_64-2.0.0-preview.52.tar.gz",
+        "url": "https://github.com/hujimm/operit2-flake/releases/download/v2.0.0-preview.52/operit2-relay-linux-x86_64-2.0.0-preview.52.tar.gz",
+        "hash": "sha256-MLlTJmLekjMWa8rOrIQ2YK5NiNDPanx3sJJ4adWdiAw="
+      }
     }
   }
 }

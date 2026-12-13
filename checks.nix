@@ -12,10 +12,12 @@ let
   cliClosureBudgetBytes = 949 * mib;
   cliHeadlessClosureBudgetBytes = 469 * mib;
   desktopClosureBudgetBytes = 2041 * mib;
+  relayClosureBudgetBytes = 5 * mib;
 
   cli = self.packages.${system}.operit2-cli;
   cliHeadless = self.packages.${system}.operit2-cli-headless;
   desktop = self.packages.${system}.operit2-desktop;
+  relay = self.packages.${system}.operit2-relay;
 
   mkBudgetCheck =
     name: drv: budgetBytes:
@@ -35,6 +37,7 @@ nixpkgs.lib.optionalAttrs source.hasRemoteUrl {
   operit2-cli = cli;
   operit2-cli-headless = cliHeadless;
   operit2-desktop = desktop;
+  operit2-relay = relay;
 
   cli-smoke = pkgs.runCommand "operit2-cli-smoke" { } ''
     export HOME="$TMPDIR"
@@ -85,8 +88,65 @@ nixpkgs.lib.optionalAttrs source.hasRemoteUrl {
   desktop-closure-budget =
     mkBudgetCheck "operit2-desktop-closure-budget" desktop
       desktopClosureBudgetBytes;
+
+  relay-smoke = pkgs.runCommand "operit2-relay-smoke" { } ''
+    set +e
+    output="$(env -i ${relay}/bin/operit-relay 2>&1)"
+    status=$?
+    set -e
+    test "$status" -ne 0
+    grep -q 'OPERIT_RELAY_TOKEN' <<< "$output"
+    touch "$out"
+  '';
+
+  relay-closure-budget = mkBudgetCheck "operit2-relay-closure-budget" relay relayClosureBudgetBytes;
 }
 // {
+  relay-module-eval =
+    let
+      evalRelay =
+        extraCfg:
+        (nixpkgs.lib.nixosSystem {
+          inherit system;
+          modules = [
+            self.nixosModules.relay
+            {
+              system.stateVersion = "26.05";
+              services.operit2-relay = {
+                enable = true;
+                environmentFile = "/etc/operit-relay.env";
+                openFirewall = true;
+              }
+              // extraCfg;
+            }
+          ];
+        }).config;
+
+      directCfg = evalRelay { };
+      proxyCfg = evalRelay {
+        bindAddress = "127.0.0.1";
+        stunBindAddress = "0.0.0.0";
+        stunUrls = [ "stun:relay.example.com:37197" ];
+      };
+      directUnit = directCfg.systemd.services.operit2-relay;
+      proxyUnit = proxyCfg.systemd.services.operit2-relay;
+    in
+    assert directUnit.serviceConfig.DynamicUser;
+    assert directUnit.serviceConfig.KillSignal == "SIGINT";
+    assert directUnit.serviceConfig.EnvironmentFile == "/etc/operit-relay.env";
+    assert builtins.elem 37197 directCfg.networking.firewall.allowedTCPPorts;
+    assert builtins.elem 37197 directCfg.networking.firewall.allowedUDPPorts;
+    assert !(builtins.elem 37197 proxyCfg.networking.firewall.allowedTCPPorts);
+    assert builtins.elem 37197 proxyCfg.networking.firewall.allowedUDPPorts;
+    pkgs.runCommand "operit2-relay-module-check" { } ''
+      test '${directUnit.environment.OPERIT_RELAY_BIND}' = '0.0.0.0:37197'
+      test '${directUnit.environment.OPERIT_RELAY_STUN_BIND}' = '0.0.0.0:37197'
+      test '${proxyUnit.environment.OPERIT_RELAY_BIND}' = '127.0.0.1:37197'
+      test '${proxyUnit.environment.OPERIT_RELAY_STUN_BIND}' = '0.0.0.0:37197'
+      test '${proxyUnit.environment.OPERIT_RELAY_STUN_URLS}' = 'stun:relay.example.com:37197'
+      touch $out
+    '';
+
   module-eval =
     let
       evalNode =

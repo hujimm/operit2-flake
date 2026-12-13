@@ -1,12 +1,13 @@
 # operit2-flake
 
-[Operit2](https://github.com/AAswordman/Operit2) 的 Nix Flake（`github:hujimm/operit2-flake`），直接基于上游预编译 Linux 归档构建三个产物：
+[Operit2](https://github.com/AAswordman/Operit2) 的 Nix Flake（`github:hujimm/operit2-flake`），直接基于上游预编译 Linux 归档构建四个产物：
 
 | 产物 | 说明 | 闭包大小 |
 | --- | --- | --- |
-| `operit2-desktop` | Flutter 桌面 GUI（另附带不冲突的 `operit2-desktop-cli` 命令） | 约 1.7 GiB |
-| `operit2-cli` | 完整 CLI / TUI、`gateway` 网关及无界面 Link 节点 | 约 825 MiB |
-| `operit2-cli-headless` | 精简服务端包（移除 `python3`/`nodejs`/`xdg-utils`），面向 Relay 与轻量服务器 | 约 408 MiB |
+| `operit2-desktop` | Flutter 桌面 GUI（另附带不冲突的 `operit2-desktop-cli` 命令） | 约 1.8 GiB |
+| `operit2-cli` | 完整 CLI / TUI、`gateway` 网关及无界面 Link 节点 | 约 850 MiB |
+| `operit2-cli-headless` | 精简服务端包（移除 `python3`/`nodejs`/`xdg-utils`），面向 CoreNode Relay 与轻量服务器 | 约 432 MiB |
+| `operit2-relay` | 独立无状态传输中继与 STUN/ICE 协调服务（静态 musl 二进制） | 约 2.9 MiB |
 
 当前支持 `x86_64-linux`。许可与上游一致，见 [LICENSE](./LICENSE)（AGPL-3.0）。正式版发布前，预编译 Linux 归档通过本仓库的 GitHub Releases 镜像分发；上游正式版上线官方 Release 后将直接跟踪上游直链。
 
@@ -76,6 +77,54 @@ operit2 cli link peers       # 查看已配对设备
 operit2 cli link qr          # 打印当前实例的配对二维码
 ```
 
+### 4. 公网传输中继：`services.operit2-relay`
+
+`services.operit2-relay` 与上面的 `services.operit2-link` 职责正交：
+
+- `services.operit2-link` 运行完整的 **CoreNode**，加入 Space、持有一份加密聊天与文件副本，解决「设备不同时在线」的异步同步；
+- `services.operit2-relay` 运行独立的**无状态传输中继 + STUN/ICE 打洞协调服务**（不加入 Space、不保存任何业务数据），供无公网 IP 或未安装 EasyTier 的设备做公网打洞与 WebSocket 字节转发。
+
+先在服务器上生成访问令牌文件（权限 `0600`，避免密钥进 `/nix/store`）：
+
+```sh
+sudo install -m 0600 -o root -g root <(printf 'OPERIT_RELAY_TOKEN=%s\n' "$(openssl rand -hex 32)") /etc/operit-relay.env
+```
+
+**方式 A：直连部署（监听公网 TCP+UDP `37197`）**
+
+```nix
+{ inputs, ... }: {
+  imports = [ inputs.operit2.nixosModules.relay ];
+
+  services.operit2-relay = {
+    enable = true;
+    environmentFile = "/etc/operit-relay.env";
+    openFirewall = true;
+  };
+}
+```
+
+**方式 B：TLS 反代 `wss://` + 独立 UDP STUN（推荐公网域名部署）**
+
+```nix
+{ inputs, ... }: {
+  imports = [ inputs.operit2.nixosModules.relay ];
+
+  services.operit2-relay = {
+    enable = true;
+    bindAddress = "127.0.0.1"; # WebSocket 走本地反代（如 Caddy -> wss://relay.example.com）
+    stunBindAddress = "0.0.0.0"; # 反代不转发 UDP，STUN 单独监听公网 UDP 37197
+    stunUrls = [ "stun:relay.example.com:37197" ];
+    environmentFile = "/etc/operit-relay.env";
+    openFirewall = true; # bindAddress 为回环时只放行 UDP 37197，不暴露明文 TCP
+  };
+
+  services.caddy.virtualHosts."relay.example.com".extraConfig = ''
+    reverse_proxy 127.0.0.1:37197
+  '';
+}
+```
+
 ## 配对与组网
 
 这两件事只能运行时做，因为上游协议要求两端确认：
@@ -101,15 +150,17 @@ operit2 cli link space approve <device-name>
 - `packages.x86_64-linux.operit2-cli`（`default`）
 - `packages.x86_64-linux.operit2-cli-headless`
 - `packages.x86_64-linux.operit2-desktop`
+- `packages.x86_64-linux.operit2-relay`
 - `apps.x86_64-linux.update`：一站式更新清单并触发构建与验收
-- `overlays.default`：注入 `pkgs.operit2-cli` / `pkgs.operit2-cli-headless` / `pkgs.operit2-desktop`
-- `nixosModules.link` / `nixosModules.default`：`services.operit2-link`
+- `overlays.default`：注入 `pkgs.operit2-cli` / `pkgs.operit2-cli-headless` / `pkgs.operit2-desktop` / `pkgs.operit2-relay`
+- `nixosModules.link`（`default`）：`services.operit2-link`
+- `nixosModules.relay`：`services.operit2-relay`
 - `formatter.x86_64-linux`：`nixfmt`
 - `devShells.x86_64-linux.default`：`nixd` / `nixfmt` / `statix` / `deadnix`
-- `checks.x86_64-linux`：`operit2-cli`、`operit2-cli-headless`、`operit2-desktop`、`cli-smoke`、`cli-headless-smoke`、`desktop-smoke`、`cli-closure-budget`、`cli-headless-closure-budget`、`desktop-closure-budget`、`module-eval`
+- `checks.x86_64-linux`：`operit2-cli`、`operit2-cli-headless`、`operit2-desktop`、`operit2-relay`、`cli-smoke`、`cli-headless-smoke`、`desktop-smoke`、`relay-smoke`、`cli-closure-budget`、`cli-headless-closure-budget`、`desktop-closure-budget`、`relay-closure-budget`、`module-eval`、`relay-module-eval`
 
 ## 维护与发布
 
 版本清单数据位于 [pkgs/sources.json](./pkgs/sources.json)，通过 `nix run .#update`（底层调用 [pkgs/update.py](./pkgs/update.py)）发布至 GitHub Releases 或同步上游正式版 Release，并自动执行构建与 `nix flake check`；完整维护规范见 [AGENTS.md](./AGENTS.md)。
 
-当前闭包体积：桌面版约 1.7 GiB（OCR 只带 `eng`/`chi_sim`/`jpn`/`kor`，语音不含 `mbrola`）、CLI 约 825 MiB、精简服务端版 `operit2-cli-headless` 约 408 MiB，细节见 [AGENTS.md](./AGENTS.md)。
+当前闭包体积：桌面版约 1.8 GiB（OCR 只带 `eng`/`chi_sim`/`jpn`/`kor`，语音不含 `mbrola`）、CLI 约 850 MiB、精简服务端版 `operit2-cli-headless` 约 432 MiB、独立传输中继 `operit2-relay` 约 2.9 MiB，细节见 [AGENTS.md](./AGENTS.md)。

@@ -1,5 +1,5 @@
 {
-  description = "Operit2 的 Nix 打包：桌面 GUI、CLI/TUI，以及可选的 Link 常驻节点模块（x86_64-linux）";
+  description = "Operit2 的 Nix 打包：桌面 GUI、CLI/TUI、独立传输中继及可选 NixOS 模块（x86_64-linux）";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -18,7 +18,12 @@
           p = self.overlays.default pkgs pkgs;
         in
         {
-          inherit (p) operit2-cli operit2-cli-headless operit2-desktop;
+          inherit (p)
+            operit2-cli
+            operit2-cli-headless
+            operit2-desktop
+            operit2-relay
+            ;
           default = p.operit2-cli;
         };
 
@@ -28,11 +33,13 @@
         operit2-cli = final.callPackage ./pkgs/cli.nix { };
         operit2-cli-headless = final.callPackage ./pkgs/cli.nix { withScriptingRuntimes = false; };
         operit2-desktop = final.callPackage ./pkgs/desktop.nix { };
+        operit2-relay = final.callPackage ./pkgs/relay.nix { };
       };
 
-      # 唯一的模块：systemd 服务 + 用户 HOME + 防火墙。配对与 Space 属于运行时。
+      # 两个正交的服务端模块：link 跑有状态 CoreNode（Space 成员）；relay 跑无状态传输中继与 STUN。
       nixosModules = {
         link = import ./modules/nixos-link.nix;
+        relay = import ./modules/nixos-relay.nix;
         default = self.nixosModules.link;
       };
 
@@ -65,7 +72,7 @@
               done
 
               python3 ${./pkgs/update.py} "$@"
-              nix build .#operit2-cli .#operit2-desktop --no-link -L
+              nix build .#operit2-cli .#operit2-cli-headless .#operit2-desktop .#operit2-relay --no-link -L
               nix flake check -L
               git diff --stat
               echo "确认无误后 git commit && git push"

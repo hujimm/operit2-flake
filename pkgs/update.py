@@ -3,10 +3,10 @@
 
 推荐通过 flake app 一站式执行（自动接续构建与 nix flake check）：
   1. 公开发布模式（正式版前由维护者托管在本仓库 GitHub Releases 分发）：
-     nix run .#update -- --cli <cli.tar.gz> --app <app.tar.gz> --publish
+     nix run .#update -- --cli <cli.tar.gz> --app <app.tar.gz> --relay <relay.tar.gz> --publish
 
   2. 本地试构建模式（仅在本机 pre-flight 验证，不发布、不推送）：
-     nix run .#update -- --cli <cli.tar.gz> --app <app.tar.gz>
+     nix run .#update -- --cli <cli.tar.gz> --app <app.tar.gz> --relay <relay.tar.gz>
 
   3. 上游官方 Release 模式（上游发布包含 Linux 归档的官方 Release 时）：
      nix run .#update -- --tag v2.0.0
@@ -27,8 +27,9 @@ from pathlib import Path
 UPSTREAM_REPO = "AAswordman/Operit2"
 RELEASE_REPO = "hujimm/operit2-flake"
 SYSTEM = "x86_64-linux"
+REQUIRED_KINDS = ("cli", "app", "relay")
 
-VERSION_RE = re.compile(r"operit2-(?:cli|app)-linux-(?:x86_64|aarch64)-(.+)\.tar\.gz$")
+VERSION_RE = re.compile(r"operit2-(?:cli|app|relay)-linux-(?:x86_64|aarch64)-(.+)\.tar\.gz$")
 
 
 def find_repo_root() -> Path:
@@ -69,7 +70,7 @@ def resolve_local_archives(args: argparse.Namespace) -> tuple[dict[str, Path], s
     archives: dict[str, Path] = {}
     inferred_versions: dict[str, str] = {}
 
-    for kind, raw_path in (("cli", args.cli), ("app", args.app)):
+    for kind, raw_path in (("cli", args.cli), ("app", args.app), ("relay", args.relay)):
         if raw_path is None:
             continue
         path = Path(raw_path).resolve()
@@ -80,7 +81,7 @@ def resolve_local_archives(args: argparse.Namespace) -> tuple[dict[str, Path], s
             inferred_versions[kind] = infer_version(path.name)
 
     if not archives:
-        raise SystemExit("本地/发布模式至少需要提供 --cli 或 --app 之一")
+        raise SystemExit("本地/发布模式至少需要提供 --cli、--app 或 --relay 之一")
 
     if args.version is not None:
         version = args.version
@@ -145,11 +146,20 @@ def ensure_release_and_upload(
 
 def handle_local_or_publish(args: argparse.Namespace, repo_root: Path) -> None:
     archives, version = resolve_local_archives(args)
-    if args.publish and set(archives.keys()) != {"cli", "app"}:
-        raise SystemExit("--publish 需要同时提供 --cli 与 --app，确保主分支所有产物都有公开 URL")
-
     sources_json = repo_root / "pkgs" / "sources.json"
     data = load_sources(sources_json)
+
+    if args.publish:
+        for kind in REQUIRED_KINDS:
+            if kind in archives:
+                continue
+            existing = data["assets"].get(kind, {}).get(SYSTEM)
+            if data.get("version") != version or not existing or not existing.get("url"):
+                missing = ", ".join(f"--{k}" for k in REQUIRED_KINDS if k not in archives)
+                raise SystemExit(
+                    f"--publish 到版本 {version} 缺少对应归档 URL，请补齐：{missing}"
+                )
+
     local_hashes: dict[str, str] = {}
 
     for kind, path in archives.items():
@@ -180,7 +190,7 @@ def handle_local_or_publish(args: argparse.Namespace, repo_root: Path) -> None:
                 raise SystemExit(
                     f"远端哈希校验失败（{path.name}）：local={local_hashes[kind]} remote={remote_sri}"
                 )
-            data["assets"][kind][SYSTEM] = {
+            data["assets"].setdefault(kind, {})[SYSTEM] = {
                 "filename": path.name,
                 "url": asset["url"],
                 "hash": remote_sri,
@@ -188,7 +198,7 @@ def handle_local_or_publish(args: argparse.Namespace, repo_root: Path) -> None:
             print(f"  published {kind}: {asset['url']}")
     else:
         for kind, path in archives.items():
-            data["assets"][kind][SYSTEM] = {
+            data["assets"].setdefault(kind, {})[SYSTEM] = {
                 "filename": path.name,
                 "url": None,
                 "hash": local_hashes[kind],
@@ -223,18 +233,19 @@ def handle_release(args: argparse.Namespace, repo_root: Path) -> None:
 
     cli_asset = find_asset(f"operit2-cli-linux-{SYSTEM.split('-')[0]}-")
     app_asset = find_asset(f"operit2-app-linux-{SYSTEM.split('-')[0]}-")
+    relay_asset = find_asset(f"operit2-relay-linux-{SYSTEM.split('-')[0]}-")
 
     version = args.version or infer_version(cli_asset["name"])
     sources_json = repo_root / "pkgs" / "sources.json"
     data = load_sources(sources_json)
 
-    for kind, asset in (("cli", cli_asset), ("app", app_asset)):
+    for kind, asset in (("cli", cli_asset), ("app", app_asset), ("relay", relay_asset)):
         sri_hash = convert_github_sha256_to_sri(asset.get("digest") or "")
         url = asset["url"]
         print(f"{kind}: {asset['name']}")
         print(f"  url:  {url}")
         print(f"  hash: {sri_hash}")
-        data["assets"][kind][SYSTEM] = {
+        data["assets"].setdefault(kind, {})[SYSTEM] = {
             "filename": asset["name"],
             "url": url,
             "hash": sri_hash,
@@ -249,6 +260,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cli", help="本地 operit2-cli-linux-x86_64-*.tar.gz 路径")
     parser.add_argument("--app", help="本地 operit2-app-linux-x86_64-*.tar.gz 路径")
+    parser.add_argument("--relay", help="本地 operit2-relay-linux-x86_64-*.tar.gz 路径")
     parser.add_argument(
         "--publish",
         action="store_true",
@@ -264,9 +276,9 @@ def main() -> int:
     parser.add_argument("--version", help="显式指定版本号（默认从文件名推断）")
     args = parser.parse_args()
 
-    if args.tag and (args.cli or args.app or args.publish):
-        raise SystemExit("--tag 与 --cli/--app/--publish 不能混用")
-    if not args.tag and not args.cli and not args.app:
+    if args.tag and (args.cli or args.app or args.relay or args.publish):
+        raise SystemExit("--tag 与 --cli/--app/--relay/--publish 不能混用")
+    if not args.tag and not args.cli and not args.app and not args.relay:
         parser.print_help()
         return 2
 

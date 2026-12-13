@@ -1,8 +1,8 @@
 # AGENTS.md — operit2-flake
 
 [Operit2](https://github.com/AAswordman/Operit2) 的公开 Nix Flake 分发仓库（`github:hujimm/operit2-flake`）。
-仅消费上游预编译 Linux 归档（`operit2-cli-linux-x86_64-*.tar.gz` 与 `operit2-app-linux-x86_64-*.tar.gz`），
-通过 `autoPatchelfHook`、`wrapGAppsHook3` 与 `makeWrapper` 适配到 NixOS。
+仅消费上游预编译 Linux 归档（`operit2-cli-linux-x86_64-*.tar.gz`、`operit2-app-linux-x86_64-*.tar.gz` 与 `operit2-relay-linux-x86_64-*.tar.gz`），
+通过 `autoPatchelfHook`、`wrapGAppsHook3` 与 `makeWrapper` 适配到 NixOS（`operit2-relay` 为静态 musl 二进制直接安装）。
 用户向说明见 [README.md](./README.md)。
 
 ## 硬性规矩
@@ -22,18 +22,20 @@
 
 ```
 flake.nix                 # packages / overlays / apps / nixosModules / formatter / checks
-checks.nix                # 自动化验收：冒烟测试、wrapper/路径断言、闭包体积预算与 module-eval
+checks.nix                # 自动化验收：冒烟测试、wrapper/路径断言、闭包体积预算与模块求值
 pkgs/sources.json         # 唯一版本清单数据：version / filename / url / hash
 pkgs/source.nix           # 归档获取逻辑（fetchurl / 本地 pre-flight requireFile）与 meta
 pkgs/cli.nix              # CLI / TUI / Link 节点（打包预编译 cli 归档）
 pkgs/desktop.nix          # Flutter 桌面 GUI（打包预编译 app 归档，两段隔离 patchelf 与闭包裁剪）
+pkgs/relay.nix            # 独立无状态传输中继与 STUN 服务（静态 musl 二进制）
 pkgs/update.py            # 升级脚本：--publish 公开发布 / 本地试构建 / 上游 --tag
-modules/nixos-link.nix    # services.operit2-link（唯一的模块）
+modules/nixos-link.nix    # services.operit2-link（有状态 CoreNode Space 成员）
+modules/nixos-relay.nix   # services.operit2-relay（无状态传输层中继 + STUN）
 ```
 
-**只保留一个模块**：只有它做了 systemd 才知道的事（用户、HOME、文件密钥、SIGTERM、防火墙与可选严格沙箱）。
+**只保留两个职责正交的服务端模块**：`modules/nixos-link.nix`（有状态 CoreNode Space 成员）与 `modules/nixos-relay.nix`（无状态传输层中继 + STUN）。
 只装 CLI/GUI 不需要模块，`environment.systemPackages = [ pkgs.operit2-desktop ]` 即可。
-配对、Space 成员、凭据是运行时状态，不要做成 option；`modules/nixos-link.nix` 使用 `dbus-run-session`（上游 `plugin_sdk_ipc.rs` 启动必连 session D-Bus，无头系统服务缺少 `DBUS_SESSION_BUS_ADDRESS`）、`SIGTERM`（`TimeoutStopSec = 20`）与 `OPERIT_CLI_SECRET_STORE=file`，且在 `strictSandbox = true` 时设 `ReadWritePaths = [ userHome "/tmp" ]` 并刻意不启用 `PrivateTmp`（保证 `dbus-daemon` 及无 `XDG_RUNTIME_DIR` 时经 `/tmp` 附着控制 socket 可用）。
+配对、Space 成员、凭据是运行时状态，不要做成 option；`modules/nixos-link.nix` 使用 `dbus-run-session`（上游 `plugin_sdk_ipc.rs` 启动必连 session D-Bus，无头系统服务缺少 `DBUS_SESSION_BUS_ADDRESS`）、`SIGTERM`（`TimeoutStopSec = 20`）与 `OPERIT_CLI_SECRET_STORE=file`，且在 `strictSandbox = true` 时设 `ReadWritePaths = [ userHome "/tmp" ]` 并刻意不启用 `PrivateTmp`（保证 `dbus-daemon` 及无 `XDG_RUNTIME_DIR` 时经 `/tmp` 附着控制 socket 可用）；`modules/nixos-relay.nix` 使用 `DynamicUser`、`KillSignal = "SIGINT"`、`EnvironmentFile` 隔离中继密钥，且反代回环模式不对外放行明文 TCP 端口。
 
 ## 打包设计与关键约束
 
@@ -59,22 +61,23 @@ modules/nixos-link.nix    # services.operit2-link（唯一的模块）
   - `espeak-ng` 关闭 `mbrolaSupport`（避免拉入约 645 MiB mbrola 语音库，上游仅使用内置语音）；
   - 使用 `ffmpeg_6-headless`（仅 `libfvp.so` 需要 `libavcodec.so.60` 与 `libavutil.so.58`，避免完整版连带拉入 SDL、zenity 与 gtk4）。
 
-### 4. 闭包预算（`checks.nix`）
+### 4. `operit2-relay`（`pkgs/relay.nix`）与闭包预算（`checks.nix`）
 
-- `cli-closure-budget`、`cli-headless-closure-budget` 与 `desktop-closure-budget` 通过 `pkgs.closureInfo` 监控总 NAR 闭包大小（按实测值 × 1.15 向上取整至 MiB 设限），预算常量定义在 `checks.nix` 顶部。
+- `operit2-relay` 打包上游静态链接 musl 可执行文件（`dontPatchELF = true`、`dontStrip = true`），无任何外部运行库依赖（约 2.9 MiB）。
+- `cli-closure-budget`、`cli-headless-closure-budget`、`desktop-closure-budget` 与 `relay-closure-budget` 通过 `pkgs.closureInfo` 监控总 NAR 闭包大小（按实测值 × 1.15 向上取整至 MiB 设限），预算常量定义在 `checks.nix` 顶部。
 
 ## 发布与升级流程
 
-`nix run .#update` 会依次调用 `pkgs/update.py` 更新清单、构建双端产物并执行 `nix flake check -L`（不自动提交）。
+`nix run .#update` 会依次调用 `pkgs/update.py` 更新清单、构建全部产物并执行 `nix flake check -L`（不自动提交）。
 
 ### 1. 正式版前（作者提供本地归档 → 本仓库 Release 公开分发）
 
 ```sh
 # 可选：本地预检（url: null，归档自动 nix store add-file，构建 + checks 一并跑）
-nix run .#update -- --cli <cli.tar.gz> --app <app.tar.gz>
+nix run .#update -- --cli <cli.tar.gz> --app <app.tar.gz> --relay <relay.tar.gz>
 
 # 发布：上传至 hujimm/operit2-flake GitHub Release、写入公开 URL、构建并验收
-nix run .#update -- --cli <cli.tar.gz> --app <app.tar.gz> --publish
+nix run .#update -- --cli <cli.tar.gz> --app <app.tar.gz> --relay <relay.tar.gz> --publish
 ```
 
 注意：本地预检后 `pkgs/sources.json` 中是 `url: null`，**不得提交**，必须跑完 `--publish` 才能提交。
@@ -93,4 +96,4 @@ nix develop -c sh -c 'statix check . && deadnix .'
 nix flake check -L
 ```
 
-`checks.nix` 已覆盖：`operit2-cli`、`operit2-cli-headless`、`operit2-desktop`、`cli-smoke`、`cli-headless-smoke`（含无 `python3`/`nodejs` 断言）、`desktop-smoke`（含 `operit2-desktop-cli --help`、无 `.operit2-cli-wrapped`、`GST_PLUGIN_SYSTEM_PATH_1_0` 无重复路径且无 `-bin/lib/gstreamer-1.0`、tesseract 4 种语言就绪）、`cli-closure-budget`、`cli-headless-closure-budget`、`desktop-closure-budget` 与 `module-eval`（同时校验默认配置与 `strictSandbox = true`）。
+`checks.nix` 已覆盖：`operit2-cli`、`operit2-cli-headless`、`operit2-desktop`、`operit2-relay`、`cli-smoke`、`cli-headless-smoke`（含无 `python3`/`nodejs` 断言）、`desktop-smoke`（含 `operit2-desktop-cli --help`、无 `.operit2-cli-wrapped`、`GST_PLUGIN_SYSTEM_PATH_1_0` 无重复路径且无 `-bin/lib/gstreamer-1.0`、tesseract 4 种语言就绪）、`relay-smoke`、`cli-closure-budget`、`cli-headless-closure-budget`、`desktop-closure-budget`、`relay-closure-budget`、`module-eval`（同时校验默认配置与 `strictSandbox = true`）与 `relay-module-eval`（同时校验直连与反代模式）。
