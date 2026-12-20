@@ -14,10 +14,10 @@ let
   desktopClosureBudgetBytes = 2041 * mib;
   relayClosureBudgetBytes = 5 * mib;
 
-  cli = self.packages.${system}.operit2-cli;
-  cliHeadless = self.packages.${system}.operit2-cli-headless;
-  desktop = self.packages.${system}.operit2-desktop;
-  relay = self.packages.${system}.operit2-relay;
+  sysPkgs = self.packages.${system};
+  hasCli = sysPkgs ? operit2-cli;
+  hasDesktop = sysPkgs ? operit2-desktop;
+  hasRelay = sysPkgs ? operit2-relay;
 
   mkBudgetCheck =
     name: drv: budgetBytes:
@@ -33,45 +33,52 @@ let
       touch "$out"
     '';
 in
-nixpkgs.lib.optionalAttrs source.hasRemoteUrl {
-  operit2-cli = cli;
-  operit2-cli-headless = cliHeadless;
-  operit2-desktop = desktop;
-  operit2-relay = relay;
+nixpkgs.lib.optionalAttrs (source.hasRemoteUrl && hasCli) {
+  inherit (sysPkgs) operit2-cli operit2-cli-headless;
 
   cli-smoke = pkgs.runCommand "operit2-cli-smoke" { } ''
     export HOME="$TMPDIR"
-    ${cli}/bin/operit2 --help >/dev/null
-    ${cli}/bin/operit2 gateway help >/dev/null
-    ${cli}/bin/operit2 cli link --help >/dev/null
+    ${sysPkgs.operit2-cli}/bin/operit2 --help >/dev/null
+    ${sysPkgs.operit2-cli}/bin/operit2 gateway help >/dev/null
+    ${sysPkgs.operit2-cli}/bin/operit2 cli link --help >/dev/null
     touch "$out"
   '';
 
   cli-headless-smoke =
     let
-      info = pkgs.closureInfo { rootPaths = [ cliHeadless ]; };
+      info = pkgs.closureInfo { rootPaths = [ sysPkgs.operit2-cli-headless ]; };
     in
     pkgs.runCommand "operit2-cli-headless-smoke" { } ''
       export HOME="$TMPDIR"
-      ${cliHeadless}/bin/operit2 --help >/dev/null
-      ${cliHeadless}/bin/operit2 gateway help >/dev/null
-      ${cliHeadless}/bin/operit2 cli link --help >/dev/null
+      ${sysPkgs.operit2-cli-headless}/bin/operit2 --help >/dev/null
+      ${sysPkgs.operit2-cli-headless}/bin/operit2 gateway help >/dev/null
+      ${sysPkgs.operit2-cli-headless}/bin/operit2 cli link --help >/dev/null
       ! grep -qE '^/nix/store/[a-z0-9]{32}-(python3|nodejs)' ${info}/store-paths
       touch "$out"
     '';
 
+  cli-closure-budget =
+    mkBudgetCheck "operit2-cli-closure-budget" sysPkgs.operit2-cli
+      cliClosureBudgetBytes;
+  cli-headless-closure-budget =
+    mkBudgetCheck "operit2-cli-headless-closure-budget" sysPkgs.operit2-cli-headless
+      cliHeadlessClosureBudgetBytes;
+}
+// nixpkgs.lib.optionalAttrs (source.hasRemoteUrl && hasDesktop) {
+  inherit (sysPkgs) operit2-desktop;
+
   desktop-smoke = pkgs.runCommand "operit2-desktop-smoke" { } ''
     export HOME="$TMPDIR"
-    ${desktop}/libexec/operit2-desktop/operit2-cli --help >/dev/null
-    ${desktop}/bin/operit2-desktop-cli --help >/dev/null
+    ${sysPkgs.operit2-desktop}/libexec/operit2-desktop/operit2-cli --help >/dev/null
+    ${sysPkgs.operit2-desktop}/bin/operit2-desktop-cli --help >/dev/null
 
-    test ! -e ${desktop}/libexec/operit2-desktop/.operit2-cli-wrapped
-    gst_entries="$(grep -o "^GST_PLUGIN_SYSTEM_PATH_1_0='/nix/store/[^']*" ${desktop}/bin/operit2-desktop)"
+    test ! -e ${sysPkgs.operit2-desktop}/libexec/operit2-desktop/.operit2-cli-wrapped
+    gst_entries="$(grep -o "^GST_PLUGIN_SYSTEM_PATH_1_0='/nix/store/[^']*" ${sysPkgs.operit2-desktop}/bin/operit2-desktop)"
     test -n "$gst_entries"
     test -z "$(printf '%s\n' "$gst_entries" | sort | uniq -d)"
-    ! grep -q -- '-bin/lib/gstreamer-1.0' ${desktop}/bin/operit2-desktop
+    ! grep -q -- '-bin/lib/gstreamer-1.0' ${sysPkgs.operit2-desktop}/bin/operit2-desktop
 
-    tesseract_dir="$(grep -o '/nix/store/[^:"]*tesseract[^/:"]*' ${desktop}/bin/operit2-desktop | head -1)"
+    tesseract_dir="$(grep -o '/nix/store/[^:"]*tesseract[^/:"]*' ${sysPkgs.operit2-desktop}/bin/operit2-desktop | head -1)"
     test -n "$tesseract_dir"
     langs="$("$tesseract_dir/bin/tesseract" --list-langs)"
     for lang in eng chi_sim jpn kor; do
@@ -81,17 +88,16 @@ nixpkgs.lib.optionalAttrs source.hasRemoteUrl {
     touch "$out"
   '';
 
-  cli-closure-budget = mkBudgetCheck "operit2-cli-closure-budget" cli cliClosureBudgetBytes;
-  cli-headless-closure-budget =
-    mkBudgetCheck "operit2-cli-headless-closure-budget" cliHeadless
-      cliHeadlessClosureBudgetBytes;
   desktop-closure-budget =
-    mkBudgetCheck "operit2-desktop-closure-budget" desktop
+    mkBudgetCheck "operit2-desktop-closure-budget" sysPkgs.operit2-desktop
       desktopClosureBudgetBytes;
+}
+// nixpkgs.lib.optionalAttrs (source.hasRemoteUrl && hasRelay) {
+  inherit (sysPkgs) operit2-relay;
 
   relay-smoke = pkgs.runCommand "operit2-relay-smoke" { } ''
     set +e
-    output="$(env -i ${relay}/bin/operit-relay 2>&1)"
+    output="$(env -i ${sysPkgs.operit2-relay}/bin/operit-relay 2>&1)"
     status=$?
     set -e
     test "$status" -ne 0
@@ -99,9 +105,11 @@ nixpkgs.lib.optionalAttrs source.hasRemoteUrl {
     touch "$out"
   '';
 
-  relay-closure-budget = mkBudgetCheck "operit2-relay-closure-budget" relay relayClosureBudgetBytes;
+  relay-closure-budget =
+    mkBudgetCheck "operit2-relay-closure-budget" sysPkgs.operit2-relay
+      relayClosureBudgetBytes;
 }
-// {
+// nixpkgs.lib.optionalAttrs hasRelay {
   relay-module-eval =
     let
       evalRelay =
@@ -146,7 +154,8 @@ nixpkgs.lib.optionalAttrs source.hasRemoteUrl {
       test '${proxyUnit.environment.OPERIT_RELAY_STUN_URLS}' = 'stun:relay.example.com:37197'
       touch $out
     '';
-
+}
+// {
   module-eval =
     let
       evalNode =

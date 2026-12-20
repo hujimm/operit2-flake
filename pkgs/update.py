@@ -224,33 +224,48 @@ def handle_release(args: argparse.Namespace, repo_root: Path) -> None:
     )
     release_assets = json.loads(raw).get("assets", [])
 
-    def find_asset(prefix: str) -> dict:
+    def find_asset(prefix: str) -> dict | None:
         for asset in release_assets:
             name = asset.get("name", "")
             if name.startswith(prefix) and name.endswith(".tar.gz"):
                 return asset
-        raise SystemExit(f"Release {args.tag} 缺少 {prefix}*.tar.gz 资产")
+        return None
 
-    cli_asset = find_asset(f"operit2-cli-linux-{SYSTEM.split('-')[0]}-")
-    app_asset = find_asset(f"operit2-app-linux-{SYSTEM.split('-')[0]}-")
-    relay_asset = find_asset(f"operit2-relay-linux-{SYSTEM.split('-')[0]}-")
+    arch_systems = (
+        ("x86_64", "x86_64-linux"),
+        ("aarch64", "aarch64-linux"),
+    )
+    discovered: dict[str, dict[str, dict]] = {kind: {} for kind in REQUIRED_KINDS}
+    for kind in REQUIRED_KINDS:
+        for arch, nix_system in arch_systems:
+            asset = find_asset(f"operit2-{kind}-linux-{arch}-")
+            if asset is not None:
+                discovered[kind][nix_system] = asset
 
-    version = args.version or infer_version(cli_asset["name"])
+    for kind in REQUIRED_KINDS:
+        if SYSTEM not in discovered[kind]:
+            raise SystemExit(f"Release {args.tag} 缺少 operit2-{kind}-linux-x86_64-*.tar.gz 资产")
+
+    version = args.version or infer_version(discovered["cli"][SYSTEM]["name"])
     sources_json = repo_root / "pkgs" / "sources.json"
     data = load_sources(sources_json)
 
-    for kind, asset in (("cli", cli_asset), ("app", app_asset), ("relay", relay_asset)):
-        sri_hash = convert_github_sha256_to_sri(asset.get("digest") or "")
-        url = asset["url"]
-        print(f"{kind}: {asset['name']}")
-        print(f"  url:  {url}")
-        print(f"  hash: {sri_hash}")
-        data["assets"].setdefault(kind, {})[SYSTEM] = {
-            "filename": asset["name"],
-            "url": url,
-            "hash": sri_hash,
-        }
+    new_assets: dict[str, dict[str, dict]] = {}
+    for kind in REQUIRED_KINDS:
+        new_assets[kind] = {}
+        for nix_system, asset in discovered[kind].items():
+            sri_hash = convert_github_sha256_to_sri(asset.get("digest") or "")
+            url = asset["url"]
+            print(f"{kind} ({nix_system}): {asset['name']}")
+            print(f"  url:  {url}")
+            print(f"  hash: {sri_hash}")
+            new_assets[kind][nix_system] = {
+                "filename": asset["name"],
+                "url": url,
+                "hash": sri_hash,
+            }
 
+    data["assets"] = new_assets
     data["version"] = version
     save_sources(sources_json, data)
     print(f"\n已更新 {sources_json.relative_to(repo_root)}（version = {version}）")

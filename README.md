@@ -4,12 +4,12 @@
 
 | 产物 | 说明 | 闭包大小 |
 | --- | --- | --- |
-| `operit2-desktop` | Flutter 桌面 GUI（另附带不冲突的 `operit2-desktop-cli` 命令） | 约 1.8 GiB |
-| `operit2-cli` | 完整 CLI / TUI、`gateway` 网关及无界面 Link 节点 | 约 850 MiB |
-| `operit2-cli-headless` | 精简服务端包（移除 `python3`/`nodejs`/`xdg-utils`），面向 CoreNode Relay 与轻量服务器 | 约 432 MiB |
-| `operit2-relay` | 独立无状态传输中继与 STUN/ICE 协调服务（静态 musl 二进制） | 约 2.9 MiB |
+| `operit2-desktop` | Flutter 桌面 GUI（另附带不冲突的 `operit2-desktop-cli` 命令，`x86_64-linux`） | 约 1.8 GiB |
+| `operit2-cli` | 完整 CLI / TUI、`gateway` 网关及无界面 Link 节点（`x86_64-linux` / `aarch64-linux`） | 约 863 MiB |
+| `operit2-cli-headless` | 精简服务端包（移除 `python3`/`nodejs`/`xdg-utils`），面向 CoreNode Relay 与轻量服务器（`x86_64-linux` / `aarch64-linux`） | 约 446 MiB |
+| `operit2-relay` | 独立无状态传输中继与 STUN/ICE 协调服务（静态 musl 二进制，`x86_64-linux`） | 约 3.3 MiB |
 
-当前支持 `x86_64-linux`。许可与上游一致，见 [LICENSE](./LICENSE)（AGPL-3.0）。正式版发布前，预编译 Linux 归档通过本仓库的 GitHub Releases 镜像分发；上游正式版上线官方 Release 后将直接跟踪上游直链。
+许可与上游一致，见 [LICENSE](./LICENSE)（AGPL-3.0）。当前已直接跟踪上游 [AAswordman/Operit2](https://github.com/AAswordman/Operit2/releases) 官方 Release 预编译 Linux 归档直链（`v2.0.0-rc.1` 起不再依赖镜像托管）。
 
 ## 快速开始
 
@@ -147,20 +147,20 @@ operit2 cli link space approve <device-name>
 
 ## 输出
 
-- `packages.x86_64-linux.operit2-cli`（`default`）
-- `packages.x86_64-linux.operit2-cli-headless`
+- `packages.x86_64-linux.operit2-cli`（`default`）/ `packages.aarch64-linux.operit2-cli`（`default`）
+- `packages.x86_64-linux.operit2-cli-headless` / `packages.aarch64-linux.operit2-cli-headless`
 - `packages.x86_64-linux.operit2-desktop`
 - `packages.x86_64-linux.operit2-relay`
-- `apps.x86_64-linux.update`：一站式更新清单并触发构建与验收
+- `apps.<system>.update`：一站式更新清单并触发构建与验收
 - `overlays.default`：注入 `pkgs.operit2-cli` / `pkgs.operit2-cli-headless` / `pkgs.operit2-desktop` / `pkgs.operit2-relay`
 - `nixosModules.link`（`default`）：`services.operit2-link`
 - `nixosModules.relay`：`services.operit2-relay`
-- `formatter.x86_64-linux`：`nixfmt`
-- `devShells.x86_64-linux.default`：`nixd` / `nixfmt` / `statix` / `deadnix`
-- `checks.x86_64-linux`：`operit2-cli`、`operit2-cli-headless`、`operit2-desktop`、`operit2-relay`、`cli-smoke`、`cli-headless-smoke`、`desktop-smoke`、`relay-smoke`、`cli-closure-budget`、`cli-headless-closure-budget`、`desktop-closure-budget`、`relay-closure-budget`、`module-eval`、`relay-module-eval`
+- `formatter.<system>`：`nixfmt`
+- `devShells.<system>.default`：`nixd` / `nixfmt` / `statix` / `deadnix`
+- `checks.<system>`：按各架构实际导出的资产动态纳入包构建、冒烟测试、闭包体积预算与模块求值（`x86_64-linux` 全量 14 项）
 
 ## 维护与发布
 
-版本清单数据位于 [pkgs/sources.json](./pkgs/sources.json)，通过 `nix run .#update`（底层调用 [pkgs/update.py](./pkgs/update.py)）发布至 GitHub Releases 或同步上游正式版 Release，并自动执行构建与 `nix flake check`；完整维护规范见 [AGENTS.md](./AGENTS.md)。
+版本清单数据位于 [pkgs/sources.json](./pkgs/sources.json)，通过 `nix run .#update`（底层调用 [pkgs/update.py](./pkgs/update.py)）同步上游官方 Release（或必要时镜像发布），并自动执行构建与 `nix flake check`；完整维护规范见 [AGENTS.md](./AGENTS.md)。
 
-当前闭包体积：桌面版约 1.8 GiB（OCR 只带 `eng`/`chi_sim`/`jpn`/`kor`，语音不含 `mbrola`）、CLI 约 850 MiB、精简服务端版 `operit2-cli-headless` 约 432 MiB、独立传输中继 `operit2-relay` 约 2.9 MiB，细节见 [AGENTS.md](./AGENTS.md)。
+当前实测闭包体积（`x86_64-linux`，`2.0.0-rc.1`）：桌面版约 1.8 GiB（OCR 只带 `eng`/`chi_sim`/`jpn`/`kor`，语音不含 `mbrola`）、CLI 约 863 MiB、精简服务端版 `operit2-cli-headless` 约 446 MiB、独立传输中继 `operit2-relay`（`0.3.0`）约 3.3 MiB，细节见 [AGENTS.md](./AGENTS.md)。

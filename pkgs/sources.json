@@ -1,25 +1,30 @@
 {
-  "version": "2.0.0-preview.52",
+  "version": "2.0.0-rc.1",
   "assets": {
     "cli": {
       "x86_64-linux": {
-        "filename": "operit2-cli-linux-x86_64-2.0.0-preview.52.tar.gz",
-        "url": "https://github.com/hujimm/operit2-flake/releases/download/v2.0.0-preview.52/operit2-cli-linux-x86_64-2.0.0-preview.52.tar.gz",
-        "hash": "sha256-1P8rytuYbE5igM8OW+yyJ0+tu7XGtgFhUfeQHp/k5PI="
+        "filename": "operit2-cli-linux-x86_64-2.0.0-rc.1.tar.gz",
+        "url": "https://github.com/AAswordman/Operit2/releases/download/v2.0.0-rc.1/operit2-cli-linux-x86_64-2.0.0-rc.1.tar.gz",
+        "hash": "sha256-D5zBKu+5u/ShQAe+csmdwoq1WbUTNPdZXOhdTAZnzhQ="
+      },
+      "aarch64-linux": {
+        "filename": "operit2-cli-linux-aarch64-2.0.0-rc.1.tar.gz",
+        "url": "https://github.com/AAswordman/Operit2/releases/download/v2.0.0-rc.1/operit2-cli-linux-aarch64-2.0.0-rc.1.tar.gz",
+        "hash": "sha256-Rgk1fuGoRMaoX/10BSgHKcNc6u08lct0P6ejZELDSXo="
       }
     },
     "app": {
       "x86_64-linux": {
-        "filename": "operit2-app-linux-x86_64-2.0.0-preview.52.tar.gz",
-        "url": "https://github.com/hujimm/operit2-flake/releases/download/v2.0.0-preview.52/operit2-app-linux-x86_64-2.0.0-preview.52.tar.gz",
-        "hash": "sha256-IXFWDh8RQUp6OD8HpqIew2t4U9qOGMA5gWv8LyQcAKU="
+        "filename": "operit2-app-linux-x86_64-2.0.0-rc.1.tar.gz",
+        "url": "https://github.com/AAswordman/Operit2/releases/download/v2.0.0-rc.1/operit2-app-linux-x86_64-2.0.0-rc.1.tar.gz",
+        "hash": "sha256-Gm/J0xqufE6rp6uYmfI0XVj3mlSzH9krJ5MSs1C0Y3I="
       }
     },
     "relay": {
       "x86_64-linux": {
-        "filename": "operit2-relay-linux-x86_64-2.0.0-preview.52.tar.gz",
-        "url": "https://github.com/hujimm/operit2-flake/releases/download/v2.0.0-preview.52/operit2-relay-linux-x86_64-2.0.0-preview.52.tar.gz",
-        "hash": "sha256-MLlTJmLekjMWa8rOrIQ2YK5NiNDPanx3sJJ4adWdiAw="
+        "filename": "operit2-relay-linux-x86_64-2.0.0-rc.1.tar.gz",
+        "url": "https://github.com/AAswordman/Operit2/releases/download/v2.0.0-rc.1/operit2-relay-linux-x86_64-2.0.0-rc.1.tar.gz",
+        "hash": "sha256-U6SpQJrAcix2ERgztIcupb3zNk/YsgFq15PGd7I4grA="
       }
     }
   }

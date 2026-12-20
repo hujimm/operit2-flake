@@ -81,7 +81,7 @@ in
       type = lib.types.path;
       example = "/etc/operit-relay.env";
       description = ''
-        包含 `OPERIT_RELAY_TOKEN=...`（必填，24–256 字节）及可选 `OPERIT_RELAY_ADMIN_TOKEN=...` 的环境变量文件。
+        包含 `OPERIT_RELAY_TOKEN=...`（必填，24–256 字节）及可选 `OPERIT_RELAY_ADMIN_TOKEN=...`、`OPERIT_RELAY_ADMIN_BIND=...` 的环境变量文件。
         放在 `/nix/store` 之外以防密钥被同机其他用户读取。
       '';
     };

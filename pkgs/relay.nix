@@ -28,5 +28,6 @@ stdenvNoCC.mkDerivation {
   meta = source.meta // {
     description = "Operit2 独立无状态传输中继与 STUN/ICE 协调服务";
     mainProgram = "operit-relay";
+    platforms = source.platformsFor "relay";
   };
 }

@@ -7,7 +7,7 @@
 
 ## 硬性规矩
 
-- **永久路线红线**：只跟踪上游预编译 Linux 归档（正式版前由维护者手动获取作者归档并托管在本仓库 GitHub Releases 分发；正式版发布后切换至上游官方 Release）；**严禁回退到从源码编译**。
+- **永久路线红线**：只跟踪上游预编译 Linux 归档（`v2.0.0-rc.1` 起直接跟踪上游官方 Release 直链，覆盖 `cli` 的 `x86_64-linux`/`aarch64-linux` 与 `app`/`relay` 的 `x86_64-linux`；若未来出现未公开测试包再临时托管在本仓库 GitHub Releases 分发）；**严禁回退到从源码编译**。
 - **公开分发铁律**：公开 `main` 分支的 `pkgs/sources.json` 中所有条目必须配有公开 `url`（禁止将 `url: null` 的 `requireFile` 状态推到 `main`，仅本地预检阶段可临时使用）；**严禁将 `.tar.gz` 提交进 Git**（单文件 > 100 MB 且 `.gitignore` 已忽略 `operit2-*.tar.gz`）。
 - **工具链约定**：
   - 格式化必须显式传文件：`nix fmt -- $(git ls-files '*.nix')` 与 `nix fmt -- --check $(git ls-files '*.nix')`（禁止裸跑 `nix fmt`，新版 `nixfmt` 无参数会阻塞等待 stdin）。
@@ -43,7 +43,7 @@ modules/nixos-relay.nix   # services.operit2-relay（无状态传输层中继 + 
 
 - 清单数据全部存放在纯 JSON `pkgs/sources.json`，`pkgs/update.py` 直接读写 JSON，不正则修改 `.nix` 文件。
 - `url != null` 走 `fetchurl`（公开分支唯一合法状态）；本地预检时 `url == null` 走 `requireFile`（显式覆写 `meta.license = lib.licenses.agpl3Only` 避免被 nixpkgs 误判为 unfree）。
-- `checks.nix` 中的包构建、冒烟测试与闭包预算检查仅在 `source.hasRemoteUrl` 为 `true` 时纳入，`module-eval` 始终运行，确保公开 `main` 在 CI 上完整验收，而本地未发布预检阶段仍可校验模块。
+- `checks.nix` 中的包构建、冒烟测试与闭包预算检查仅在 `source.hasRemoteUrl` 为 `true` 且当前架构存在对应资产时纳入；`module-eval` 始终运行，`relay-module-eval` 仅在存在 `operit2-relay` 资产的架构启用，确保公开 `main` 在 CI 上完整验收且不暴露不可构建的跨架构属性。
 
 ### 2. `operit2-cli` / `operit2-cli-headless`（`pkgs/cli.nix`）
 
@@ -63,7 +63,7 @@ modules/nixos-relay.nix   # services.operit2-relay（无状态传输层中继 + 
 
 ### 4. `operit2-relay`（`pkgs/relay.nix`）与闭包预算（`checks.nix`）
 
-- `operit2-relay` 打包上游静态链接 musl 可执行文件（`dontPatchELF = true`、`dontStrip = true`），无任何外部运行库依赖（约 2.9 MiB）。
+- `operit2-relay` 打包上游静态链接 musl 可执行文件（`dontPatchELF = true`、`dontStrip = true`），无任何外部运行库依赖（`0.3.0` 约 3.3 MiB）。
 - `cli-closure-budget`、`cli-headless-closure-budget`、`desktop-closure-budget` 与 `relay-closure-budget` 通过 `pkgs.closureInfo` 监控总 NAR 闭包大小（按实测值 × 1.15 向上取整至 MiB 设限），预算常量定义在 `checks.nix` 顶部。
 
 ## 发布与升级流程
@@ -80,7 +80,7 @@ nix run .#update -- --cli <cli.tar.gz> --app <app.tar.gz> --relay <relay.tar.gz>
 nix run .#update -- --cli <cli.tar.gz> --app <app.tar.gz> --relay <relay.tar.gz> --publish
 ```
 
-注意：本地预检后 `pkgs/sources.json` 中是 `url: null`，**不得提交**，必须跑完 `--publish` 才能提交。
+注意：本地预检后 `pkgs/sources.json` 中是 `url: null`，**不得提交**，必须跑完 `--publish` 才能提交。`pkgs/update.py` 的 `--tag` 模式会自动扫描上游 Release 中 `x86_64-linux`（必选 `cli`/`app`/`relay`）与 `aarch64-linux`（可选）资产并整体替换 `pkgs/sources.json` 中各架构条目。
 
 ### 2. 正式版后（上游 GitHub Release 已附带 Linux 归档）
 

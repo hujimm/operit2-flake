@@ -1,5 +1,5 @@
 {
-  description = "Operit2 的 Nix 打包：桌面 GUI、CLI/TUI、独立传输中继及可选 NixOS 模块（x86_64-linux）";
+  description = "Operit2 的 Nix 打包：桌面 GUI、CLI/TUI（x86_64/aarch64-linux）、独立传输中继及可选 NixOS 模块";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -8,24 +8,33 @@
   outputs =
     { self, nixpkgs }:
     let
-      system = "x86_64-linux";
-      pkgs = nixpkgs.legacyPackages.${system};
-      source = pkgs.callPackage ./pkgs/source.nix { };
+      systems = [
+        "x86_64-linux"
+        "aarch64-linux"
+      ];
+      forAllSystems = nixpkgs.lib.genAttrs systems;
+      # 清单本身与架构无关，直接读取纯 JSON 以动态决定各架构导出的包。
+      sourceData = builtins.fromJSON (builtins.readFile ./pkgs/sources.json);
+      hasAsset = kind: system: builtins.hasAttr system (sourceData.assets.${kind} or { });
     in
     {
-      packages.${system} =
+      packages = forAllSystems (
+        system:
         let
+          pkgs = nixpkgs.legacyPackages.${system};
           p = self.overlays.default pkgs pkgs;
         in
-        {
-          inherit (p)
-            operit2-cli
-            operit2-cli-headless
-            operit2-desktop
-            operit2-relay
-            ;
+        nixpkgs.lib.optionalAttrs (hasAsset "cli" system) {
+          inherit (p) operit2-cli operit2-cli-headless;
           default = p.operit2-cli;
-        };
+        }
+        // nixpkgs.lib.optionalAttrs (hasAsset "app" system) {
+          inherit (p) operit2-desktop;
+        }
+        // nixpkgs.lib.optionalAttrs (hasAsset "relay" system) {
+          inherit (p) operit2-relay;
+        }
+      );
 
       # 装了这个之后，NixOS 和 Home Manager 里都能直接写
       # `environment.systemPackages = [ pkgs.operit2-desktop ]`。
@@ -43,52 +52,75 @@
         default = self.nixosModules.link;
       };
 
-      formatter.${system} = pkgs.nixfmt;
+      formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixfmt);
 
-      devShells.${system}.default = pkgs.mkShell {
-        packages = with pkgs; [
-          nixd
-          nixfmt
-          statix
-          deadnix
-        ];
-      };
-
-      apps.${system}.update = {
-        type = "app";
-        program = nixpkgs.lib.getExe (
-          pkgs.writeShellApplication {
-            name = "operit2-update";
-            runtimeInputs = with pkgs; [
-              python3
-              gh
-              git
+      devShells = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        {
+          default = pkgs.mkShell {
+            packages = with pkgs; [
+              nixd
+              nixfmt
+              statix
+              deadnix
             ];
-            text = ''
-              for arg in "$@"; do
-                case "$arg" in
-                  -h | --help) exec python3 ${./pkgs/update.py} "$@" ;;
-                esac
-              done
+          };
+        }
+      );
 
-              python3 ${./pkgs/update.py} "$@"
-              nix build .#operit2-cli .#operit2-cli-headless .#operit2-desktop .#operit2-relay --no-link -L
-              nix flake check -L
-              git diff --stat
-              echo "确认无误后 git commit && git push"
-            '';
-          }
-        );
-      };
+      apps = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+        in
+        {
+          update = {
+            type = "app";
+            program = nixpkgs.lib.getExe (
+              pkgs.writeShellApplication {
+                name = "operit2-update";
+                runtimeInputs = with pkgs; [
+                  python3
+                  gh
+                  git
+                ];
+                text = ''
+                  for arg in "$@"; do
+                    case "$arg" in
+                      -h | --help) exec python3 ${./pkgs/update.py} "$@" ;;
+                    esac
+                  done
 
-      checks.${system} = import ./checks.nix {
-        inherit
-          pkgs
-          self
-          system
-          nixpkgs
-          source
-          ;
-      };
+                  python3 ${./pkgs/update.py} "$@"
+                  nix build .#operit2-cli .#operit2-cli-headless .#operit2-desktop .#operit2-relay --no-link -L
+                  nix flake check -L
+                  git diff --stat
+                  echo "确认无误后 git commit && git push"
+                '';
+              }
+            );
+          };
+        }
+      );
+
+      checks = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          source = pkgs.callPackage ./pkgs/source.nix { };
+        in
+        import ./checks.nix {
+          inherit
+            pkgs
+            self
+            system
+            nixpkgs
+            source
+            ;
+        }
+      );
     };
 }

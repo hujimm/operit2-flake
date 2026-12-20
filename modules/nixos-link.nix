@@ -1,6 +1,6 @@
 # Operit2 Link 节点的 NixOS 模块。
 #
-# 本仓库只提供这一个模块，因为只有它做了 systemd 才知道的事：
+# 与 modules/nixos-relay.nix 职责正交，本模块负责 systemd 管理的常驻节点：
 #   * 以指定用户常驻运行 `operit2 cli link listen`；
 #   * systemd 默认不设 HOME，而 operit2 依赖 HOME 决定数据目录；
 #   * 保持监听进程退出信号策略一致（`SIGTERM`）；

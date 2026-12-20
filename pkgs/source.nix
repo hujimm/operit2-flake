@@ -50,6 +50,8 @@ in
     getAsset
     ;
 
+  platformsFor = kind: builtins.attrNames assets.${kind};
+
   # 仅当所有公开下载 URL 都已就位时，CI 才能无干预执行完整包构建检查。
   hasRemoteUrl =
     let
@@ -60,6 +62,5 @@ in
   meta = {
     homepage = "https://github.com/AAswordman/Operit2";
     license = lib.licenses.agpl3Only;
-    platforms = [ "x86_64-linux" ];
   };
 }

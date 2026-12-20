@@ -75,5 +75,6 @@ stdenv.mkDerivation {
   meta = source.meta // {
     description = "Operit2 Agent CLI / TUI 与无界面 Link 节点";
     mainProgram = "operit2";
+    platforms = source.platformsFor "cli";
   };
 }

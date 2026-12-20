@@ -227,5 +227,6 @@ stdenv.mkDerivation {
   meta = source.meta // {
     description = "Operit2 AI Agent 桌面客户端（Flutter GUI）";
     mainProgram = "operit2-desktop";
+    platforms = source.platformsFor "app";
   };
 }
