@@ -242,16 +242,34 @@ def handle_release(args: argparse.Namespace, repo_root: Path) -> None:
             if asset is not None:
                 discovered[kind][nix_system] = asset
 
-    for kind in REQUIRED_KINDS:
+    for kind in ("cli", "app"):
         if SYSTEM not in discovered[kind]:
             raise SystemExit(f"Release {args.tag} 缺少 operit2-{kind}-linux-x86_64-*.tar.gz 资产")
 
     version = args.version or infer_version(discovered["cli"][SYSTEM]["name"])
     sources_json = repo_root / "pkgs" / "sources.json"
     data = load_sources(sources_json)
+    old_version = data.get("version")
 
     new_assets: dict[str, dict[str, dict]] = {}
     for kind in REQUIRED_KINDS:
+        if kind == "relay" and not discovered[kind]:
+            existing_relay = data.get("assets", {}).get("relay", {})
+            if not existing_relay:
+                raise SystemExit(f"Release {args.tag} 缺少 operit2-relay 资产且本地清单无历史 relay 条目")
+            preserved: dict[str, dict] = {}
+            for nix_system, entry in existing_relay.items():
+                entry_copy = dict(entry)
+                if "version" not in entry_copy and old_version:
+                    entry_copy["version"] = old_version
+                preserved[nix_system] = entry_copy
+                print(
+                    f"relay ({nix_system}): 上游 {args.tag} 未附带，沿用 {entry_copy.get('version', '旧版')} 条目 "
+                    f"({entry_copy['filename']})"
+                )
+            new_assets[kind] = preserved
+            continue
+
         new_assets[kind] = {}
         for nix_system, asset in discovered[kind].items():
             sri_hash = convert_github_sha256_to_sri(asset.get("digest") or "")

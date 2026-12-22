@@ -8,7 +8,7 @@ let
 in
 stdenvNoCC.mkDerivation {
   pname = "operit2-relay";
-  inherit (source) version;
+  version = source.versionFor "relay" stdenvNoCC.hostPlatform.system;
 
   src = source.getAsset "relay" stdenvNoCC.hostPlatform.system;
   sourceRoot = ".";

@@ -8,13 +8,12 @@
   outputs =
     { self, nixpkgs }:
     let
-      systems = [
-        "x86_64-linux"
-        "aarch64-linux"
-      ];
-      forAllSystems = nixpkgs.lib.genAttrs systems;
-      # 清单本身与架构无关，直接读取纯 JSON 以动态决定各架构导出的包。
+      # 清单本身与架构无关，直接读取纯 JSON 以动态决定各架构导出的包与支持的系统列表。
       sourceData = builtins.fromJSON (builtins.readFile ./pkgs/sources.json);
+      systems = nixpkgs.lib.unique (
+        nixpkgs.lib.concatMap builtins.attrNames (builtins.attrValues sourceData.assets)
+      );
+      forAllSystems = nixpkgs.lib.genAttrs systems;
       hasAsset = kind: system: builtins.hasAttr system (sourceData.assets.${kind} or { });
     in
     {

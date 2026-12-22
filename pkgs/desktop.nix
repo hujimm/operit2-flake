@@ -162,6 +162,10 @@ stdenv.mkDerivation {
     mkdir -p "$appDir" "$out/bin" "$out/share"
     cp -a operit2 operit2-cli operit2-cli.runtime operit-core operit-core.runtime \
       lib data operit-linux-ui "$appDir/"
+    # RC2 归档随附的 lib/fvp-codecs 为 Debian/Ubuntu 私有库集合（含 glib/cairo/libstdc++），
+    # 会被 autoPatchelf 递归劫持并污染主程序 RPATH 引发 ABI 冲突；NixOS 已有精确匹配的
+    # nixpkgs ffmpeg_6-headless + libva，移除冗余目录可同时避免冲突并省去约 139 MiB 闭包。
+    rm -rf "$appDir/lib/fvp-codecs"
     # 部分预编译归档未附带 share/icons，回退到内置 1024x1024 图标保持桌面入口图标正常。
     if [ -d share/icons ]; then
       cp -a share/icons "$out/share/icons"

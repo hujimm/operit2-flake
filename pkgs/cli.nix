@@ -46,8 +46,9 @@ stdenv.mkDerivation {
     makeWrapper
   ];
 
-  # operit2-cli 本体为 static-pie，operit-linux-ui-provider 的依赖（含 libstdc++/libgcc_s）
-  # 全在随包分发的私有 lib/ 中，仅需保留 $ORIGIN RPATH 与 glibc 动态链接修补，无需额外 buildInputs。
+  # RC2 起 operit2 本体为 Debian 12/glibc 动态可执行文件，其 libstdc++.so.6/libgcc_s.so.1 与
+  # operit-linux-ui-provider 的私有依赖均由随包 operit-linux-ui/lib 提供，仅需保留 $ORIGIN RPATH
+  # 与 glibc 动态链接修补，无需额外 buildInputs。
   autoPatchelfFlags = [ "--preserve-origin" ];
 
   dontConfigure = true;

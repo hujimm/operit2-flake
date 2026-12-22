@@ -5,11 +5,11 @@
 | 产物 | 说明 | 闭包大小 |
 | --- | --- | --- |
 | `operit2-desktop` | Flutter 桌面 GUI（另附带不冲突的 `operit2-desktop-cli` 命令，`x86_64-linux`） | 约 1.8 GiB |
-| `operit2-cli` | 完整 CLI / TUI、`gateway` 网关及无界面 Link 节点（`x86_64-linux` / `aarch64-linux`） | 约 863 MiB |
-| `operit2-cli-headless` | 精简服务端包（移除 `python3`/`nodejs`/`xdg-utils`），面向 CoreNode Relay 与轻量服务器（`x86_64-linux` / `aarch64-linux`） | 约 446 MiB |
-| `operit2-relay` | 独立无状态传输中继与 STUN/ICE 协调服务（静态 musl 二进制，`x86_64-linux`） | 约 3.3 MiB |
+| `operit2-cli` | 完整 CLI / TUI、`gateway` 网关及无界面 Link 节点（按上游 Release 动态提供架构，当前 `x86_64-linux`） | 约 863 MiB |
+| `operit2-cli-headless` | 精简服务端包（移除 `python3`/`nodejs`/`xdg-utils`），面向 CoreNode Relay 与轻量服务器（当前 `x86_64-linux`） | 约 446 MiB |
+| `operit2-relay` | 独立无状态传输中继与 STUN/ICE 协调服务（静态 musl 二进制，`x86_64-linux`，当前沿用 `2.0.0-rc.1` / `0.3.0`） | 约 3.3 MiB |
 
-许可与上游一致，见 [LICENSE](./LICENSE)（AGPL-3.0）。当前已直接跟踪上游 [AAswordman/Operit2](https://github.com/AAswordman/Operit2/releases) 官方 Release 预编译 Linux 归档直链（`v2.0.0-rc.1` 起不再依赖镜像托管）。
+许可与上游一致，见 [LICENSE](./LICENSE)（AGPL-3.0）。当前已直接跟踪上游 [AAswordman/Operit2](https://github.com/AAswordman/Operit2/releases) 官方 Release 预编译 Linux 归档直链（`v2.0.0-rc.1` 起不再依赖镜像托管；上游某次发版未附带 `relay` 时自动沿用清单中保留的版本条目）。
 
 ## 快速开始
 
@@ -147,10 +147,9 @@ operit2 cli link space approve <device-name>
 
 ## 输出
 
-- `packages.x86_64-linux.operit2-cli`（`default`）/ `packages.aarch64-linux.operit2-cli`（`default`）
-- `packages.x86_64-linux.operit2-cli-headless` / `packages.aarch64-linux.operit2-cli-headless`
+- `packages.<system>.operit2-cli`（`default`）/ `packages.<system>.operit2-cli-headless`（按 `pkgs/sources.json` 动态导出，`2.0.0-rc.2` 仅含 `x86_64-linux`）
 - `packages.x86_64-linux.operit2-desktop`
-- `packages.x86_64-linux.operit2-relay`
+- `packages.x86_64-linux.operit2-relay`（`2.0.0-rc.2` 上游未发新包，沿用 `2.0.0-rc.1`）
 - `apps.<system>.update`：一站式更新清单并触发构建与验收
 - `overlays.default`：注入 `pkgs.operit2-cli` / `pkgs.operit2-cli-headless` / `pkgs.operit2-desktop` / `pkgs.operit2-relay`
 - `nixosModules.link`（`default`）：`services.operit2-link`
@@ -163,4 +162,4 @@ operit2 cli link space approve <device-name>
 
 版本清单数据位于 [pkgs/sources.json](./pkgs/sources.json)，通过 `nix run .#update`（底层调用 [pkgs/update.py](./pkgs/update.py)）同步上游官方 Release（或必要时镜像发布），并自动执行构建与 `nix flake check`；完整维护规范见 [AGENTS.md](./AGENTS.md)。
 
-当前实测闭包体积（`x86_64-linux`，`2.0.0-rc.1`）：桌面版约 1.8 GiB（OCR 只带 `eng`/`chi_sim`/`jpn`/`kor`，语音不含 `mbrola`）、CLI 约 863 MiB、精简服务端版 `operit2-cli-headless` 约 446 MiB、独立传输中继 `operit2-relay`（`0.3.0`）约 3.3 MiB，细节见 [AGENTS.md](./AGENTS.md)。
+当前实测闭包体积（`x86_64-linux`，`2.0.0-rc.2`；`relay` 沿用 `2.0.0-rc.1` / `0.3.0`）：桌面版约 1.8 GiB（`1836.6 MiB`，移除冗余 `lib/fvp-codecs` 并复用 nixpkgs `ffmpeg_6-headless` + `libva`，OCR 只带 `eng`/`chi_sim`/`jpn`/`kor`，语音不含 `mbrola`）、CLI 约 863 MiB、精简服务端版 `operit2-cli-headless` 约 446 MiB、独立传输中继 `operit2-relay` 约 3.3 MiB，细节见 [AGENTS.md](./AGENTS.md)。

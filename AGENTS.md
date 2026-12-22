@@ -7,7 +7,7 @@
 
 ## 硬性规矩
 
-- **永久路线红线**：只跟踪上游预编译 Linux 归档（`v2.0.0-rc.1` 起直接跟踪上游官方 Release 直链，覆盖 `cli` 的 `x86_64-linux`/`aarch64-linux` 与 `app`/`relay` 的 `x86_64-linux`；若未来出现未公开测试包再临时托管在本仓库 GitHub Releases 分发）；**严禁回退到从源码编译**。
+- **永久路线红线**：只跟踪上游预编译 Linux 归档（`v2.0.0-rc.1` 起直接跟踪上游官方 Release 直链；`flake.nix` 按 `pkgs/sources.json` 实际存在的资产动态导出支持架构，`2.0.0-rc.2` 仅提供 `x86_64-linux`，`relay` 沿用 `2.0.0-rc.1`；若未来出现未公开测试包再临时托管在本仓库 GitHub Releases 分发）；**严禁回退到从源码编译**。
 - **公开分发铁律**：公开 `main` 分支的 `pkgs/sources.json` 中所有条目必须配有公开 `url`（禁止将 `url: null` 的 `requireFile` 状态推到 `main`，仅本地预检阶段可临时使用）；**严禁将 `.tar.gz` 提交进 Git**（单文件 > 100 MB 且 `.gitignore` 已忽略 `operit2-*.tar.gz`）。
 - **工具链约定**：
   - 格式化必须显式传文件：`nix fmt -- $(git ls-files '*.nix')` 与 `nix fmt -- --check $(git ls-files '*.nix')`（禁止裸跑 `nix fmt`，新版 `nixfmt` 无参数会阻塞等待 stdin）。
@@ -47,12 +47,13 @@ modules/nixos-relay.nix   # services.operit2-relay（无状态传输层中继 + 
 
 ### 2. `operit2-cli` / `operit2-cli-headless`（`pkgs/cli.nix`）
 
-- `operit2` 为 static-pie，随包附带的 `operit-linux-ui/bin/operit-linux-ui-provider` 全部私有依赖（含 `libstdc++`、`libgcc_s`）都在 `operit-linux-ui/lib/` 内，因此无需额外 `buildInputs`。
+- `operit2` 在 `2.0.0-rc.2` 起为 Debian 12/glibc 动态可执行文件，其 `libstdc++.so.6`/`libgcc_s.so.1` 与随包附带的 `operit-linux-ui/bin/operit-linux-ui-provider` 全部私有依赖都在 `operit-linux-ui/lib/` 内，因此无需额外 `buildInputs`。
 - `operit2` 与 `operit-linux-ui/` 必须同级安装在 `$out/libexec/operit2/`，满足 `hosts/linux/src/ui_provider.rs` 通过 `current_exe().parent()/operit-linux-ui` 查找的约定。
 - 通过 `withScriptingRuntimes ? true` 派生出 `operit2-cli-headless`（移除 `xdg-utils`、`nodejs`、`python3`，省去约 417 MiB），供仅作 Relay/存储副本的服务端使用。
 
 ### 3. `operit2-desktop`（`pkgs/desktop.nix`）
 
+- **移除冗余 `lib/fvp-codecs/`**：`2.0.0-rc.2` 起上游桌面归档随附 Debian/Ubuntu 版 `lib/fvp-codecs/`（含 `glib`/`cairo`/`libstdc++` 等），会被 `autoPatchelf` 递归劫持并污染主程序 RPATH；在 `installPhase` 中直接移除该目录并复用 nixpkgs 的 `ffmpeg_6-headless` + `libva`（`checks.nix` 的 `desktop-smoke` 已断言其不存在），同时省去约 110 MiB 闭包。
 - **两段隔离 `autoPatchelf`（`dontAutoPatchelf = true`）**：主体文件使用 nixpkgs GTK3 / WebKitGTK 4.1 / FFmpeg 6 / GStreamer；`operit-linux-ui/` 自带 Debian 编译的私有 GTK / GStreamer / PipeWire 库。混用同一搜索路径会导致主程序 `libwebkit2gtk-4.1` 误链接私有 `libgtk-3.so.0` 产生符号冲突，必须在 `postFixup` 用两个独立子 shell 分别执行 `autoPatchelf`。
 - **禁止 `wrapGAppsHook3` 扫描 `libexec/`（`dontWrapGApps = true`）**：`operit2-cli` 与 `operit-core` 原生启动器将 `/proc/self/exe` 替换为 `.runtime` 后缀定位根目录；被改名为 `.operit2-cli-wrapped` 会启动失败。通过 `dontWrapGApps = true` 保留文件名，`gappsWrapperArgsHook` 仍在 `preFixup` 填充 `gappsWrapperArgs`，最后在 `postFixup` 单层 `makeWrapper` `$out/bin/operit2-desktop`；同时用 `makeWrapper` 暴露 `$out/bin/operit2-desktop-cli`（命名避开 `operit2-cli` 的 `operit2`/`operit` 防冲突，且不破坏 `.runtime` 查找）。
 - **GStreamer 多输出注意**：`wrapGAppsHook3` 会自动为 `buildInputs` 中的 `gst_all_1.*` 注入正确的 `GST_PLUGIN_SYSTEM_PATH_1_0`，禁止再手动 `--prefix GST_PLUGIN_SYSTEM_PATH_1_0`（不仅重复，且 `gst_all_1.gstreamer` 默认输出 `-bin` 中并无 `lib/gstreamer-1.0`）。
@@ -80,7 +81,7 @@ nix run .#update -- --cli <cli.tar.gz> --app <app.tar.gz> --relay <relay.tar.gz>
 nix run .#update -- --cli <cli.tar.gz> --app <app.tar.gz> --relay <relay.tar.gz> --publish
 ```
 
-注意：本地预检后 `pkgs/sources.json` 中是 `url: null`，**不得提交**，必须跑完 `--publish` 才能提交。`pkgs/update.py` 的 `--tag` 模式会自动扫描上游 Release 中 `x86_64-linux`（必选 `cli`/`app`/`relay`）与 `aarch64-linux`（可选）资产并整体替换 `pkgs/sources.json` 中各架构条目。
+注意：本地预检后 `pkgs/sources.json` 中是 `url: null`，**不得提交**，必须跑完 `--publish` 才能提交。- `pkgs/update.py` 的 `--tag` 模式会自动扫描上游 Release 中 `x86_64-linux`（必选 `cli`/`app`；`relay` 若当前 tag 未附带则自动沿用旧清单并显式写入其 `"version"`）与 `aarch64-linux`（可选）资产并整体替换各架构条目。
 
 ### 2. 正式版后（上游 GitHub Release 已附带 Linux 归档）
 
@@ -96,4 +97,4 @@ nix develop -c sh -c 'statix check . && deadnix .'
 nix flake check -L
 ```
 
-`checks.nix` 已覆盖：`operit2-cli`、`operit2-cli-headless`、`operit2-desktop`、`operit2-relay`、`cli-smoke`、`cli-headless-smoke`（含无 `python3`/`nodejs` 断言）、`desktop-smoke`（含 `operit2-desktop-cli --help`、无 `.operit2-cli-wrapped`、`GST_PLUGIN_SYSTEM_PATH_1_0` 无重复路径且无 `-bin/lib/gstreamer-1.0`、tesseract 4 种语言就绪）、`relay-smoke`、`cli-closure-budget`、`cli-headless-closure-budget`、`desktop-closure-budget`、`relay-closure-budget`、`module-eval`（同时校验默认配置与 `strictSandbox = true`）与 `relay-module-eval`（同时校验直连与反代模式）。
+- `checks.nix` 已覆盖：`operit2-cli`、`operit2-cli-headless`、`operit2-desktop`、`operit2-relay`、`cli-smoke`、`cli-headless-smoke`（含无 `python3`/`nodejs` 断言）、`desktop-smoke`（含 `operit2-desktop-cli --help`、无 `.operit2-cli-wrapped`、无 `lib/fvp-codecs`、`GST_PLUGIN_SYSTEM_PATH_1_0` 无重复路径且无 `-bin/lib/gstreamer-1.0`、tesseract 4 种语言就绪）、`relay-smoke`、`cli-closure-budget`、`cli-headless-closure-budget`、`desktop-closure-budget`、`relay-closure-budget`、`module-eval`（同时校验默认配置与 `strictSandbox = true`）与 `relay-module-eval`（同时校验直连与反代模式）。

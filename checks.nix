@@ -73,6 +73,7 @@ nixpkgs.lib.optionalAttrs (source.hasRemoteUrl && hasCli) {
     ${sysPkgs.operit2-desktop}/bin/operit2-desktop-cli --help >/dev/null
 
     test ! -e ${sysPkgs.operit2-desktop}/libexec/operit2-desktop/.operit2-cli-wrapped
+    test ! -e ${sysPkgs.operit2-desktop}/libexec/operit2-desktop/lib/fvp-codecs
     gst_entries="$(grep -o "^GST_PLUGIN_SYSTEM_PATH_1_0='/nix/store/[^']*" ${sysPkgs.operit2-desktop}/bin/operit2-desktop)"
     test -n "$gst_entries"
     test -z "$(printf '%s\n' "$gst_entries" | sort | uniq -d)"
@@ -155,7 +156,7 @@ nixpkgs.lib.optionalAttrs (source.hasRemoteUrl && hasCli) {
       touch $out
     '';
 }
-// {
+// nixpkgs.lib.optionalAttrs hasCli {
   module-eval =
     let
       evalNode =
