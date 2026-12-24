@@ -74,6 +74,25 @@ nixpkgs.lib.optionalAttrs (source.hasRemoteUrl && hasCli) {
 
     test ! -e ${sysPkgs.operit2-desktop}/libexec/operit2-desktop/.operit2-cli-wrapped
     test ! -e ${sysPkgs.operit2-desktop}/libexec/operit2-desktop/lib/fvp-codecs
+    nested_sos="$(find ${sysPkgs.operit2-desktop}/libexec/operit2-desktop/lib -mindepth 2 -name '*.so*')"
+    test -z "$nested_sos"
+
+    app_dir="${sysPkgs.operit2-desktop}/libexec/operit2-desktop"
+    for elf in "$app_dir/operit2" "$app_dir/operit-core" "$app_dir/operit2-cli" "$app_dir"/lib/*.so*; do
+      [ -f "$elf" ] && [ ! -L "$elf" ] || continue
+      rpath="$(${pkgs.patchelf}/bin/patchelf --print-rpath "$elf")"
+      IFS=':' read -ra entries <<< "$rpath"
+      for entry in "''${entries[@]}"; do
+        case "$entry" in
+          "${sysPkgs.operit2-desktop}"/*)
+            if [ "$entry" != "$app_dir/lib" ]; then
+              echo "RPATH pollution in $elf: $entry" >&2
+              exit 1
+            fi
+            ;;
+        esac
+      done
+    done
     gst_entries="$(grep -o "^GST_PLUGIN_SYSTEM_PATH_1_0='/nix/store/[^']*" ${sysPkgs.operit2-desktop}/bin/operit2-desktop)"
     test -n "$gst_entries"
     test -z "$(printf '%s\n' "$gst_entries" | sort | uniq -d)"

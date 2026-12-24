@@ -160,6 +160,6 @@ operit2 cli link space approve <device-name>
 
 ## 维护与发布
 
-版本清单数据位于 [pkgs/sources.json](./pkgs/sources.json)，通过 `nix run .#update`（底层调用 [pkgs/update.py](./pkgs/update.py)）同步上游官方 Release（或必要时镜像发布），并自动执行构建与 `nix flake check`；完整维护规范见 [AGENTS.md](./AGENTS.md)。
+版本清单数据位于 [pkgs/sources.json](./pkgs/sources.json)，仓库已配置 [.github/workflows/auto-update.yml](./.github/workflows/auto-update.yml) 每 12 小时自动检测上游官方 Release、运行完整验收并提交 PR（也可手动运行 `nix run .#update` 更新清单并验收）；完整维护规范见 [AGENTS.md](./AGENTS.md)。
 
 当前实测闭包体积（`x86_64-linux`，`2.0.0-rc.2`；`relay` 沿用 `2.0.0-rc.1` / `0.3.0`）：桌面版约 1.8 GiB（`1836.6 MiB`，移除冗余 `lib/fvp-codecs` 并复用 nixpkgs `ffmpeg_6-headless` + `libva`，OCR 只带 `eng`/`chi_sim`/`jpn`/`kor`，语音不含 `mbrola`）、CLI 约 863 MiB、精简服务端版 `operit2-cli-headless` 约 446 MiB、独立传输中继 `operit2-relay` 约 3.3 MiB，细节见 [AGENTS.md](./AGENTS.md)。

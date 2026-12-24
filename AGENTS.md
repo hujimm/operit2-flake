@@ -69,6 +69,8 @@ modules/nixos-relay.nix   # services.operit2-relay（无状态传输层中继 + 
 
 ## 发布与升级流程
 
+- 仓库已配置 `.github/workflows/auto-update.yml`（每 12 小时定时 + `workflow_dispatch` 手动触发）：检测到上游存在含 Linux x86_64 `cli`/`app` 归档的新 Release 时，自动执行 `python3 pkgs/update.py --tag <tag>` 与完整验收，通过则提正式 PR，失败则提 Draft PR 附运行日志链接。
+
 `nix run .#update` 会依次调用 `pkgs/update.py` 更新清单、构建全部产物并执行 `nix flake check -L`（不自动提交）。
 
 ### 1. 正式版前（作者提供本地归档 → 本仓库 Release 公开分发）
@@ -97,4 +99,4 @@ nix develop -c sh -c 'statix check . && deadnix .'
 nix flake check -L
 ```
 
-- `checks.nix` 已覆盖：`operit2-cli`、`operit2-cli-headless`、`operit2-desktop`、`operit2-relay`、`cli-smoke`、`cli-headless-smoke`（含无 `python3`/`nodejs` 断言）、`desktop-smoke`（含 `operit2-desktop-cli --help`、无 `.operit2-cli-wrapped`、无 `lib/fvp-codecs`、`GST_PLUGIN_SYSTEM_PATH_1_0` 无重复路径且无 `-bin/lib/gstreamer-1.0`、tesseract 4 种语言就绪）、`relay-smoke`、`cli-closure-budget`、`cli-headless-closure-budget`、`desktop-closure-budget`、`relay-closure-budget`、`module-eval`（同时校验默认配置与 `strictSandbox = true`）与 `relay-module-eval`（同时校验直连与反代模式）。
+- `checks.nix` 已覆盖：`operit2-cli`、`operit2-cli-headless`、`operit2-desktop`、`operit2-relay`、`cli-smoke`、`cli-headless-smoke`（含无 `python3`/`nodejs` 断言）、`desktop-smoke`（含 `operit2-desktop-cli --help`、无 `.operit2-cli-wrapped`、无 `lib/fvp-codecs`、通用 RPATH 隔离与无嵌套私有 `.so` 子目录断言、`GST_PLUGIN_SYSTEM_PATH_1_0` 无重复路径且无 `-bin/lib/gstreamer-1.0`、tesseract 4 种语言就绪）、`relay-smoke`、`cli-closure-budget`、`cli-headless-closure-budget`、`desktop-closure-budget`、`relay-closure-budget`、`module-eval`（同时校验默认配置与 `strictSandbox = true`）与 `relay-module-eval`（同时校验直连与反代模式）。

@@ -1,0 +1,144 @@
+name: auto-update
+
+on:
+  schedule:
+    - cron: "0 */12 * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "可选：指定上游 Release tag（留空则自动检测最新 Release）"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: auto-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check upstream release
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INPUT_TAG" ]; then
+            TARGET_TAG="$INPUT_TAG"
+          else
+            TARGET_TAG="$(gh release list --repo AAswordman/Operit2 --limit 1 --json tagName --jq '.[0].tagName')"
+          fi
+          if [ -z "$TARGET_TAG" ]; then
+            echo "未找到上游 Release，跳过。"
+            echo "should_update=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CURRENT_VERSION="$(python3 -c 'import json; print(json.load(open("pkgs/sources.json"))["version"])')"
+          TARGET_VERSION="${TARGET_TAG#v}"
+          echo "当前版本: $CURRENT_VERSION，上游目标版本: $TARGET_VERSION ($TARGET_TAG)"
+          if [ "$TARGET_VERSION" = "$CURRENT_VERSION" ]; then
+            echo "已是最新版本，跳过。"
+            echo "should_update=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          ASSETS_JSON="$(gh release view "$TARGET_TAG" --repo AAswordman/Operit2 --json assets)"
+          HAS_CLI="$(jq '[.assets[].name | select(startswith("operit2-cli-linux-x86_64-") and endswith(".tar.gz"))] | length > 0' <<< "$ASSETS_JSON")"
+          HAS_APP="$(jq '[.assets[].name | select(startswith("operit2-app-linux-x86_64-") and endswith(".tar.gz"))] | length > 0' <<< "$ASSETS_JSON")"
+          if [ "$HAS_CLI" != "true" ] || [ "$HAS_APP" != "true" ]; then
+            echo "上游 $TARGET_TAG 缺少 Linux x86_64 归档（cli=$HAS_CLI app=$HAS_APP），跳过。"
+            echo "should_update=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          {
+            echo "should_update=true"
+            echo "tag=$TARGET_TAG"
+            echo "version=$TARGET_VERSION"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: cachix/install-nix-action@v31
+        if: steps.check.outputs.should_update == 'true'
+
+      - name: Update sources.json
+        if: steps.check.outputs.should_update == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_TAG: ${{ steps.check.outputs.tag }}
+        run: python3 pkgs/update.py --tag "$TARGET_TAG"
+
+      - name: Verify flake checks and lint
+        id: verify
+        if: steps.check.outputs.should_update == 'true'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          nix flake check -L
+          nix fmt -- --check $(git ls-files '*.nix')
+          nix develop -c sh -c 'statix check . && deadnix .'
+
+      - name: Push branch and open or update PR
+        if: steps.check.outputs.should_update == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_TAG: ${{ steps.check.outputs.tag }}
+          VERIFY_OUTCOME: ${{ steps.verify.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          BRANCH="auto-update/${TARGET_TAG}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout -B "$BRANCH"
+          git add pkgs/sources.json
+          if git diff --cached --quiet; then
+            echo "pkgs/sources.json 无变更，跳过提交。"
+            exit 0
+          fi
+          git commit -m "chore: update Operit2 to ${TARGET_TAG}"
+          git push -f origin "$BRANCH"
+
+          if [ "$VERIFY_OUTCOME" = "success" ]; then
+            TITLE="chore: update Operit2 to ${TARGET_TAG}"
+            BODY=$(cat <<EOF
+          自动检测到上游 [AAswordman/Operit2 ${TARGET_TAG}](https://github.com/AAswordman/Operit2/releases/tag/${TARGET_TAG}) 并更新 \`pkgs/sources.json\`。
+
+          - 全部 \`nix flake check -L\`（含通用 RPATH 隔离与无嵌套私有 \`.so\` 子目录断言）已通过
+          - \`nix fmt --check\`、\`statix\` 与 \`deadnix\` 已通过
+          - 本次校验日志：${RUN_URL}
+
+          可直接合并。
+          EOF
+          )
+          else
+            TITLE="chore: update Operit2 to ${TARGET_TAG} (checks failed)"
+            BODY=$(cat <<EOF
+          自动检测到上游 [AAswordman/Operit2 ${TARGET_TAG}](https://github.com/AAswordman/Operit2/releases/tag/${TARGET_TAG}) 并更新 \`pkgs/sources.json\`，但自动验收未通过，已转为草稿 PR。
+
+          - 失败校验日志：${RUN_URL}
+
+          请排查上游新增依赖、私有库目录或闭包预算变化后修正再合并。
+          EOF
+          )
+          fi
+
+          EXISTING_PR="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$EXISTING_PR" ]; then
+            gh pr edit "$EXISTING_PR" --title "$TITLE" --body "$BODY"
+          elif [ "$VERIFY_OUTCOME" = "success" ]; then
+            gh pr create --base main --head "$BRANCH" --title "$TITLE" --body "$BODY"
+          else
+            gh pr create --draft --base main --head "$BRANCH" --title "$TITLE" --body "$BODY"
+          fi
