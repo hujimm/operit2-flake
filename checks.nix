@@ -105,6 +105,15 @@ nixpkgs.lib.optionalAttrs (source.hasRemoteUrl && hasCli) {
       grep -qx "$lang" <<< "$langs"
     done
 
+    screenshot_dir="$(grep -o '/nix/store/[^:"]*gnome-screenshot[^/:"]*' ${sysPkgs.operit2-desktop}/bin/operit2-desktop | head -1)"
+    test -n "$screenshot_dir"
+    set +e
+    screenshot_out="$("$screenshot_dir/bin/gnome-screenshot" 2>&1)"
+    screenshot_status=$?
+    set -e
+    test "$screenshot_status" -ne 0
+    grep -q 'missing -f/--file' <<< "$screenshot_out"
+
     touch "$out"
   '';
 

@@ -3,9 +3,13 @@ name: check
 on:
   push:
   pull_request:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
 
 jobs:
   check:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -13,3 +17,11 @@ jobs:
       - run: nix flake check -L
       - run: nix fmt -- --check $(git ls-files '*.nix')
       - run: nix develop -c sh -c 'statix check . && deadnix .'
+
+  check-unstable:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - run: nix flake check -L --no-write-lock-file --override-input nixpkgs github:NixOS/nixpkgs/nixos-unstable

@@ -57,10 +57,11 @@ modules/nixos-relay.nix   # services.operit2-relay（无状态传输层中继 + 
 - **两段隔离 `autoPatchelf`（`dontAutoPatchelf = true`）**：主体文件使用 nixpkgs GTK3 / WebKitGTK 4.1 / FFmpeg 6 / GStreamer；`operit-linux-ui/` 自带 Debian 编译的私有 GTK / GStreamer / PipeWire 库。混用同一搜索路径会导致主程序 `libwebkit2gtk-4.1` 误链接私有 `libgtk-3.so.0` 产生符号冲突，必须在 `postFixup` 用两个独立子 shell 分别执行 `autoPatchelf`。
 - **禁止 `wrapGAppsHook3` 扫描 `libexec/`（`dontWrapGApps = true`）**：`operit2-cli` 与 `operit-core` 原生启动器将 `/proc/self/exe` 替换为 `.runtime` 后缀定位根目录；被改名为 `.operit2-cli-wrapped` 会启动失败。通过 `dontWrapGApps = true` 保留文件名，`gappsWrapperArgsHook` 仍在 `preFixup` 填充 `gappsWrapperArgs`，最后在 `postFixup` 单层 `makeWrapper` `$out/bin/operit2-desktop`；同时用 `makeWrapper` 暴露 `$out/bin/operit2-desktop-cli`（命名避开 `operit2-cli` 的 `operit2`/`operit` 防冲突，且不破坏 `.runtime` 查找）。
 - **GStreamer 多输出注意**：`wrapGAppsHook3` 会自动为 `buildInputs` 中的 `gst_all_1.*` 注入正确的 `GST_PLUGIN_SYSTEM_PATH_1_0`，禁止再手动 `--prefix GST_PLUGIN_SYSTEM_PATH_1_0`（不仅重复，且 `gst_all_1.gstreamer` 默认输出 `-bin` 中并无 `lib/gstreamer-1.0`）。
-- **桌面闭包裁剪**：
+- **桌面闭包裁剪与兼容垫片**：
   - `tesseract` 仅启用 `eng` / `chi_sim` / `jpn` / `kor`（上游 `linux_ocr` 仅调用这四种语言，避免拉入约 1 GiB 全量语言包）；
   - `espeak-ng` 关闭 `mbrolaSupport`（避免拉入约 645 MiB mbrola 语音库，上游仅使用内置语音）；
-  - 使用 `ffmpeg_6-headless`（仅 `libfvp.so` 需要 `libavcodec.so.60` 与 `libavutil.so.58`，避免完整版连带拉入 SDL、zenity 与 gtk4）。
+  - 使用 `ffmpeg_6-headless`（仅 `libfvp.so` 需要 `libavcodec.so.60` 与 `libavutil.so.58`，避免完整版连带拉入 SDL、zenity 与 gtk4）；
+  - 上游 `hosts/linux/src/tools/system/mod.rs` 硬编码调用已被 `nixpkgs` 移除的 `gnome-screenshot -f <path>`，改为提供轻量 `grim` 兼容垫片（X11 下回退 `scrot`）。
 
 ### 4. `operit2-relay`（`pkgs/relay.nix`）与闭包预算（`checks.nix`）
 
@@ -69,7 +70,7 @@ modules/nixos-relay.nix   # services.operit2-relay（无状态传输层中继 + 
 
 ## 发布与升级流程
 
-- 仓库已配置 `.github/workflows/auto-update.yml`（每 12 小时定时 + `workflow_dispatch` 手动触发）：检测到上游存在含 Linux x86_64 `cli`/`app` 归档的新 Release 时，自动执行 `python3 pkgs/update.py --tag <tag>` 与完整验收，通过则提正式 PR，失败则提 Draft PR 附运行日志链接。
+- 仓库已配置 `.github/workflows/check.yml`（push/PR 校验锁定 `nixpkgs`，每周一 `03:00 UTC` 与 `workflow_dispatch` 额外以最新 `nixos-unstable` 巡检防删包）与 `.github/workflows/auto-update.yml`（每 12 小时定时 + `workflow_dispatch` 手动触发）：检测到上游存在含 Linux x86_64 `cli`/`app` 归档的新 Release 时，自动执行 `python3 pkgs/update.py --tag <tag>` 与完整验收，通过则提正式 PR，失败则提 Draft PR 附运行日志链接。
 
 `nix run .#update` 会依次调用 `pkgs/update.py` 更新清单、构建全部产物并执行 `nix flake check -L`（不自动提交）。
 

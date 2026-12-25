@@ -54,7 +54,8 @@
   bluez,
   espeak-ng,
   tesseract,
-  gnome-screenshot,
+  writeShellApplication,
+  grim,
 }:
 # Flutter 桌面 GUI（直接打包上游预编译 Linux 归档，包含定制原生组合 Flutter 引擎、
 # Flutter Bridge、本地推理及全部内置插件）。
@@ -74,6 +75,45 @@ let
   # mbrola 语音库约 645 MiB；上游仅调用 espeak-ng 内置语音。
   espeak-ng' = espeak-ng.override { mbrolaSupport = false; };
 
+  # 上游 hosts/linux/src/tools/system/mod.rs 硬编码调用 `gnome-screenshot -f <path>`，
+  # 而 nixpkgs 已移除归档废弃的 gnome-screenshot；提供极轻量 Wayland（grim）兼容垫片，
+  # X11 下若用户 PATH 中有 scrot 则自动回退。
+  gnomeScreenshotShim = writeShellApplication {
+    name = "gnome-screenshot";
+    runtimeInputs = [ grim ];
+    text = ''
+      output=""
+      while [ "$#" -gt 0 ]; do
+        case "$1" in
+          -f | --file)
+            shift
+            output="''${1:-}"
+            ;;
+          --file=*)
+            output="''${1#--file=}"
+            ;;
+        esac
+        shift || true
+      done
+
+      if [ -z "$output" ]; then
+        echo "gnome-screenshot shim: missing -f/--file output path" >&2
+        exit 2
+      fi
+
+      if [ -n "''${WAYLAND_DISPLAY:-}" ]; then
+        exec grim "$output"
+      fi
+
+      if command -v scrot >/dev/null 2>&1; then
+        exec scrot "$output"
+      fi
+
+      echo "gnome-screenshot shim: requires Wayland (grim) or X11 scrot in PATH" >&2
+      exit 1
+    '';
+  };
+
   runtimeTools = [
     xrandr
     libnotify
@@ -88,7 +128,7 @@ let
     bluez
     espeak-ng'
     tesseract'
-    gnome-screenshot
+    gnomeScreenshotShim
   ];
 in
 stdenv.mkDerivation {
