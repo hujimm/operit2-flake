@@ -1,18 +1,23 @@
 {
-  "version": "2.0.0-rc.2",
+  "version": "2.0.0-rc.3",
   "assets": {
     "cli": {
       "x86_64-linux": {
-        "filename": "operit2-cli-linux-x86_64-2.0.0-rc.2.tar.gz",
-        "url": "https://github.com/AAswordman/Operit2/releases/download/v2.0.0-rc.2/operit2-cli-linux-x86_64-2.0.0-rc.2.tar.gz",
-        "hash": "sha256-cJvlxfpkO71vVuIxpTHwgAiHr8ExRzf1eGXS4+2gnXU="
+        "filename": "operit2-cli-linux-x86_64-2.0.0-rc.3.tar.gz",
+        "url": "https://github.com/AAswordman/Operit2/releases/download/v2.0.0-rc.3/operit2-cli-linux-x86_64-2.0.0-rc.3.tar.gz",
+        "hash": "sha256-1Zd9hiPCukw9uJqnh+oXZB67V1eHQJ+tiEg3JK1mQLE="
+      },
+      "aarch64-linux": {
+        "filename": "operit2-cli-linux-aarch64-2.0.0-rc.3.tar.gz",
+        "url": "https://github.com/AAswordman/Operit2/releases/download/v2.0.0-rc.3/operit2-cli-linux-aarch64-2.0.0-rc.3.tar.gz",
+        "hash": "sha256-FlaisMEDJop5XAzpLIHb8oehzzcy6cycgz8jJ0tBB5Y="
       }
     },
     "app": {
       "x86_64-linux": {
-        "filename": "operit2-app-linux-x86_64-2.0.0-rc.2.tar.gz",
-        "url": "https://github.com/AAswordman/Operit2/releases/download/v2.0.0-rc.2/operit2-app-linux-x86_64-2.0.0-rc.2.tar.gz",
-        "hash": "sha256-fzd56AzmP6iw+g9QYwAEZIF1y/PgNb3VZ/uHq4gxwvw="
+        "filename": "operit2-app-linux-x86_64-2.0.0-rc.3.tar.gz",
+        "url": "https://github.com/AAswordman/Operit2/releases/download/v2.0.0-rc.3/operit2-app-linux-x86_64-2.0.0-rc.3.tar.gz",
+        "hash": "sha256-m1MPKC3sW2Df0+wsy+QO0uCQDa9kjDkwyh+JBaBS9Rg="
       }
     },
     "relay": {
